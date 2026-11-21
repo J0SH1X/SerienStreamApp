@@ -9,6 +9,7 @@ var url = require('url');
 var PORT = parseInt(process.env.PORT || '8787', 10);
 var HOST = process.env.HOST || '127.0.0.1';
 var BASE = 'https://serienstream.to';
+var FP_BASE = 'https://filmpalast.to';
 var UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 var UI_DIR = path.join(__dirname, 'ui');
 var DATA_DIR = path.join(__dirname, 'data');
@@ -291,6 +292,137 @@ function getHosters(slug, season, ep) {
   });
 }
 
+// --------------------------------------------------------------- filmpalast.to
+
+function fpSearch(term) {
+  return fetchText(FP_BASE + '/autocomplete.php?term=' + encodeURIComponent(term)).then(function (body) {
+    var data = JSON.parse(body);
+    return (data.movies || []).map(function (m) {
+      return { slug: m.url.replace(/^\/stream\//, ''), title: m.title, year: m.year || '', genres: m.genres || '' };
+    });
+  });
+}
+
+function fpMovies(page) {
+  var target = FP_BASE + '/movies/new' + (page > 1 ? '/page/' + page : '');
+  return fetchText(target).then(function (html) {
+    var out = [];
+    var re = /<article class="liste[^"]*">([\s\S]*?)<\/article>/g;
+    var m;
+    while ((m = re.exec(html))) {
+      var block = m[1];
+      var link = block.match(/\/stream\/([^"]+)/);
+      var title = block.match(/<a[^>]*title="([^"]*)"/);
+      if (!link || !title) continue;
+      var slug = link[1];
+      var name = decodeEntities(title[1]).trim();
+      var year = '';
+      var ym = block.match(/class="addmark"[^>]*>(\d{4})/);
+      if (ym) year = ym[1];
+      out.push({ slug: slug, title: name, year: year });
+    }
+    return out;
+  });
+}
+
+function fpMovie(slug) {
+  return cached('fp:' + slug, 3600 * 1000, function () {
+    return fetchText(FP_BASE + '/stream/' + encodeURIComponent(slug)).then(function (html) {
+      var h2 = html.match(/<h2 class="bgDark[^"]*">([\s\S]*?)<\/h2>/);
+      var title = h2 ? stripTags(h2[1]) : slug;
+      var desc = '';
+      var dm = html.match(/<span id="TextFullContent">([\s\S]*?)<\/span>/);
+      if (dm) desc = stripTags(dm[1]);
+      else { dm = html.match(/<p class="descriptionCut">([\s\S]*?)<\/p>/); if (dm) desc = stripTags(dm[1]); }
+      var year = '';
+      var ym = html.match(/<span class="addmark">(\d{4})<\/span>/);
+      if (ym) year = ym[1];
+      var hosters = [];
+      var re = /<ul class="currentStreamLinks">([\s\S]*?)<\/ul>/g;
+      var m;
+      while ((m = re.exec(html))) {
+        var block = m[1];
+        var nm = block.match(/<p class="hostName">([\s\S]*?)<\/p>/);
+        var provider = nm ? stripTags(nm[1]).trim() : 'Unknown';
+        var link = block.match(/data-player-url="(https?:\/\/[^"]+)"/);
+        if (!link) link = block.match(/<a[^>]*class="[^"]*iconPlay[^"]*"[^>]*href="(https?:\/\/[^"]+)"/);
+        if (!link) continue;
+        var embedUrl = link[1];
+        hosters.push({ provider: provider, url: embedUrl });
+      }
+      return { slug: slug, title: title, description: desc, year: year, hosters: hosters };
+    });
+  });
+}
+
+function extractFirestream(embedUrl) {
+  return fetchRaw(embedUrl, { redirects: 5, headers: { Referer: FP_BASE + '/' } }).then(function (r) {
+    var html = r.body.toString('utf8');
+    var tb = html.match(/<script id="token-blob" type="text\/plain">([\s\S]*?)<\/script>/);
+    if (!tb) throw new Error('Firestream: token-blob not found');
+    var blob = tb[1].trim();
+    var slug = embedUrl.match(/\/e\/([^?#/]+)/);
+    if (!slug) throw new Error('Firestream: slug not found');
+    var realUrl = r.url || embedUrl;
+    var origin = url.parse(realUrl);
+    var resolveUrl = origin.protocol + '//' + origin.host + '/api/videos/' + encodeURIComponent(slug[1]) + '/resolve';
+    var body = JSON.stringify({ blob: blob });
+    return new Promise(function (resolve, reject) {
+      var u = url.parse(resolveUrl);
+      var req = https.request({
+        host: u.hostname, port: u.port, path: u.path, method: 'POST',
+        headers: { 'User-Agent': UA, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), 'Referer': realUrl }
+      }, function (res) {
+        var chunks = [];
+        res.on('data', function (c) { chunks.push(c); });
+        res.on('end', function () {
+          var data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          var sUrl = data.signedVideoUrl || data.signedVideoMp4Url;
+          if (!sUrl) { reject(new Error('Firestream: no signed URL')); return; }
+          var type = /\.m3u8/.test(sUrl) ? 'hls' : 'mp4';
+          resolve({ title: '', candidates: [{ type: type, url: sUrl }], referer: origin.protocol + '//' + origin.host + '/' });
+        });
+      });
+      req.setTimeout(15000, function () { req.abort(); reject(new Error('Firestream resolve timeout')); });
+      req.on('error', reject);
+      req.end(body);
+    });
+  });
+}
+
+function extractVidara(embedUrl) {
+  var u = url.parse(embedUrl);
+  var slug = embedUrl.match(/\/e\/([^?#/]+)/);
+  if (!slug) return Promise.reject(new Error('Vidara: slug not found'));
+  var body = JSON.stringify({ filecode: slug[1], device: 'desktop', codecs: {} });
+  var origin = u.protocol + '//' + u.host;
+  return new Promise(function (resolve, reject) {
+    var req = https.request({
+      host: u.hostname, port: u.port, path: '/api/stream', method: 'POST',
+      headers: { 'User-Agent': UA, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), 'Referer': embedUrl }
+    }, function (res) {
+      var chunks = [];
+      res.on('data', function (c) { chunks.push(c); });
+      res.on('end', function () {
+        var data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        if (!data.streaming_url) { reject(new Error('Vidara: no streaming_url')); return; }
+        var type = /\.m3u8/.test(data.streaming_url) ? 'hls' : 'mp4';
+        resolve({ title: data.title || '', candidates: [{ type: type, url: data.streaming_url }], referer: origin + '/' });
+      });
+    });
+    req.setTimeout(15000, function () { req.abort(); reject(new Error('Vidara resolve timeout')); });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+function resolveFpStream(embedUrl) {
+  var host = (url.parse(embedUrl).hostname || '').toLowerCase();
+  if (/firestream|frstream/.test(host)) return extractFirestream(embedUrl);
+  if (/vidaraa|vidara/.test(host)) return extractVidara(embedUrl);
+  return extractVoe(embedUrl, 3, FP_BASE + '/');
+}
+
 // ------------------------------------------------------------ stream resolving
 
 function decodeVoe(blob) {
@@ -309,9 +441,10 @@ function decodeVoe(blob) {
   return JSON.parse(Buffer.from(s2, 'base64').toString('utf8'));
 }
 
-function extractVoe(embedUrl, hops) {
+function extractVoe(embedUrl, hops, referer) {
   hops = hops === undefined ? 3 : hops;
-  return fetchText(embedUrl, { headers: { Referer: BASE + '/' } }).then(function (html) {
+  referer = referer || BASE + '/';
+  return fetchText(embedUrl, { headers: { Referer: referer } }).then(function (html) {
     var blob = html.match(/<script type="application\/json">\s*\["([\s\S]*?)"\]\s*<\/script>/);
     if (blob) {
       var cfg = decodeVoe(blob[1]);
@@ -326,7 +459,7 @@ function extractVoe(embedUrl, hops) {
       };
     }
     var redirect = html.match(/window\.location\.href\s*=\s*'(https?:\/\/[^']+)'/);
-    if (redirect && hops > 0) return extractVoe(redirect[1], hops - 1);
+    if (redirect && hops > 0) return extractVoe(redirect[1], hops - 1, referer);
     throw new Error('VOE: player config not found');
   });
 }
@@ -520,7 +653,21 @@ function api(req, res, pathname, q) {
       });
       return { title: s.title, candidates: list };
     });
-  } else return sendJson(res, 404, { error: 'unknown endpoint' });
+  }
+  // filmpalast endpoints
+  else if (pathname === '/api/fp/search') p = fpSearch(q.q || '');
+  else if (pathname === '/api/fp/movies') p = fpMovies(parseInt(q.page, 10) || 1);
+  else if (pathname === '/api/fp/movie') p = fpMovie(q.slug || '');
+  else if (pathname === '/api/fp/stream') {
+    p = resolveFpStream(q.url || '').then(function (s) {
+      var list = [];
+      s.candidates.forEach(function (c) {
+        list.push({ type: c.type, url: c.url, proxy: proxyUrl(req, c.url, s.referer) });
+      });
+      return { title: s.title, candidates: list };
+    });
+  }
+  else return sendJson(res, 404, { error: 'unknown endpoint' });
 
   p.then(function (data) { sendJson(res, 200, data); }).catch(function (err) {
     console.log('[' + pathname + '] ' + err.message);

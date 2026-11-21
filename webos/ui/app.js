@@ -22,7 +22,10 @@
       hint_list: '◄ ► Buchstabe   ▲ ▼ Serie   OK Öffnen   Zurück Beenden',
       hint_series: '◄ ► Staffel   ▲ ▼ Episode   OK Abspielen   OK halten: Gesehen   Rot: Favorit   Zurück',
       hint_hosters: '▲ ▼ Hoster   OK Abspielen   Zurück',
-      hint_settings: '▲ ▼ Auswahl   OK / ◄ ► Ändern   Zurück'
+      hint_settings: '▲ ▼ Auswahl   OK / ◄ ► Ändern   Zurück',
+      tab_movies: 'Filme', movie_search_hint: 'Film suchen…', movies_count: '%1 Filme',
+      no_movies: 'Keine Filme gefunden', movies_error: 'Filmliste nicht ladbar',
+      no_movie_hosters: 'Keine Hoster für diesen Film gefunden.'
     },
     en: {
       settings: 'Settings', search_hint: 'Search series…', series_count: '%1 series', season: 'Season %1',
@@ -41,7 +44,10 @@
       hint_list: '◄ ► Letter   ▲ ▼ Series   OK Open   Back Exit',
       hint_series: '◄ ► Season   ▲ ▼ Episode   OK Play   Hold OK: mark as seen   Red: favorite   Back',
       hint_hosters: '▲ ▼ Hoster   OK Play   Back',
-      hint_settings: '▲ ▼ Select   OK / ◄ ► Change   Back'
+      hint_settings: '▲ ▼ Select   OK / ◄ ► Change   Back',
+      tab_movies: 'Movies', movie_search_hint: 'Search movies…', movies_count: '%1 movies',
+      no_movies: 'No movies found', movies_error: 'Could not load movie list',
+      no_movie_hosters: 'No hosters found for this movie.'
     }
   };
 
@@ -58,6 +64,15 @@
     try { var v = JSON.parse(localStorage.getItem(k)); return v === null || v === undefined ? d : v; } catch (e) { return d; }
   }
   function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage unavailable */ } }
+  function sortKey(title) {
+    var s = title.toLowerCase();
+    try { s = s.normalize('NFD').replace(/[̀-ͯ]/g, ''); } catch (e) { /* no ICU */ }
+    return s;
+  }
+  function groupOf(key) {
+    var c = key.charAt(0);
+    return (c >= 'a' && c <= 'z') ? c.toUpperCase() : '#';
+  }
 
   var defaultLang = String(navigator.language || 'de').toLowerCase().indexOf('de') === 0 ? 'de' : 'en';
   var settings = Object.assign({ lang: defaultLang, binge: false }, load('ss.settings', {}));
@@ -73,8 +88,21 @@
     Array.prototype.forEach.call(document.querySelectorAll('[data-i18n]'), function (n) { n.textContent = t(n.getAttribute('data-i18n')); });
     Array.prototype.forEach.call(document.querySelectorAll('[data-i18n-ph]'), function (n) { n.placeholder = t(n.getAttribute('data-i18n-ph')); });
     $('badge').classList.toggle('hidden', !settings.binge);
-    if (L.all.length) $('count').textContent = t('series_count', L.all.length);
+    updateModeUI();
     updateHint();
+  }
+  function updateModeUI() {
+    var isMovie = L.mode === 3;
+    $('btn-series').classList.toggle('on', !isMovie);
+    $('btn-movies').classList.toggle('on', isMovie);
+    $('q').placeholder = t(isMovie ? 'movie_search_hint' : 'search_hint');
+    ['btn-all', 'btn-recent', 'btn-fav'].forEach(function (id) { $(id).style.display = isMovie ? 'none' : ''; });
+    if (isMovie) {
+      if (M.all.length) $('count').textContent = t('movies_count', M.all.length);
+      else $('count').textContent = '';
+    } else {
+      if (L.all.length) $('count').textContent = t('series_count', L.all.length);
+    }
   }
   function saveSettings() { save('ss.settings', settings); }
 
@@ -164,11 +192,18 @@
     updateHint();
     if (c === 'list') { if (L.mode !== 0 && !$('q').value) listFilter(''); else listRender(); }
   }
-  function updateHint() { $('hint').textContent = t('hint_' + (cur() === 'player' ? 'list' : cur())); }
+  function updateHint() {
+    var s = cur();
+    if (s === 'player') s = 'list';
+    $('hint').textContent = t('hint_' + s);
+  }
 
   // --------------------------------------------------------------------- list
   var L = { all: [], view: [], groups: [], sel: 0, top: 0, rowH: 64, n: 12, rows: [], zone: 'list', topSel: 0, mode: 0 };
-  var TOP = ['q', 'btn-all', 'btn-recent', 'btn-fav', 'btn-settings'];
+  var TOP_SERIES = ['q', 'btn-all', 'btn-recent', 'btn-fav', 'btn-settings'];
+  var TOP_MOVIES = ['q', 'btn-settings'];
+  var BRAND = ['btn-series', 'btn-movies'];
+  function TOP() { return L.mode === 3 ? TOP_MOVIES : TOP_SERIES; }
   var pendingResume = null;
 
   function initList() {
@@ -204,13 +239,23 @@
 
   function listFilter(q) {
     q = (q || '').toLowerCase().trim();
+    if (L.mode === 3) {
+      if (q) L.view = M.all.filter(function (it) { return it[2].indexOf(q) >= 0 || it[1].toLowerCase().indexOf(q) >= 0; });
+      else L.view = M.all;
+      L.sel = 0; L.top = 0;
+      computeGroups();
+      $('list-empty').classList.toggle('hidden', L.view.length > 0 || !M.loaded);
+      $('list-empty').textContent = t('no_movies');
+      listRender();
+      return;
+    }
     if (q) L.view = L.all.filter(function (it) { return it[2].indexOf(q) >= 0 || it[1].toLowerCase().indexOf(q) >= 0; });
     else if (L.mode === 0) L.view = L.all;
     else {
       var by = {};
       L.all.forEach(function (it) { by[it[0]] = it; });
       var icon = L.mode === 1 ? '\u23F1' : '\u2605';
-      var src = L.mode === 1 ? recent.slice() : Object.keys(favs).map(function (k) { return [k, favs[k]]; })
+      var src = L.mode === 1 ? recent.filter(function (r) { return r[0].indexOf('fp:') !== 0; }) : Object.keys(favs).filter(function (k) { return k.indexOf('fp:') !== 0; }).map(function (k) { return [k, favs[k]]; })
         .sort(function (a, b) { return a[1].toLowerCase() < b[1].toLowerCase() ? -1 : 1; });
       L.view = src.map(function (r) {
         var it = by[r[0]];
@@ -240,8 +285,9 @@
     }
     $('big-letter').textContent = L.view.length ? L.view[L.sel][3] : '–';
     $('pos').textContent = L.view.length ? (L.sel + 1) + ' / ' + L.view.length : '';
-    TOP.forEach(function (id, i) { $(id).classList.toggle('sel', L.zone === 'top' && L.topSel === i); });
-    ['btn-all', 'btn-recent', 'btn-fav'].forEach(function (id, i) { $(id).classList.toggle('on', L.mode === i); });
+    TOP().forEach(function (id, i) { $(id).classList.toggle('sel', L.zone === 'top' && L.topSel === i); });
+    BRAND.forEach(function (id, i) { $(id).classList.toggle('sel', L.zone === 'brand' && L.topSel === i); });
+    ['btn-all', 'btn-recent', 'btn-fav'].forEach(function (id, i) { $(id).classList.toggle('on', L.mode === i && L.mode !== 3); });
   }
 
   function listSet(idx, align) {
@@ -251,18 +297,38 @@
     else if (L.sel < L.top) L.top = L.sel;
     else if (L.sel >= L.top + L.n) L.top = L.sel - L.n + 1;
     listRender();
+    if (L.mode === 3 && L.sel >= L.view.length - L.n * 2) loadMoreMovies();
   }
 
   function listKey(e) {
     var c = e.keyCode;
-    if (L.zone === 'top') {
+    if (L.zone === 'brand') {
       if (c === KEY.LEFT) L.topSel = Math.max(0, L.topSel - 1);
-      else if (c === KEY.RIGHT) L.topSel = Math.min(TOP.length - 1, L.topSel + 1);
+      else if (c === KEY.RIGHT) {
+        if (L.topSel < BRAND.length - 1) L.topSel++;
+        else { L.zone = 'top'; L.topSel = 0; }
+      }
       else if (c === KEY.DOWN) L.zone = 'list';
       else if (c === KEY.ENTER) {
-        if (L.topSel === 0) { $('q').focus(); }
-        else if (L.topSel === 4) { openSettings(); }
-        else setMode(L.topSel - 1);
+        setMode(L.topSel === 0 ? 0 : 3);
+      } else return false;
+      listRender();
+      return true;
+    }
+    if (L.zone === 'top') {
+      if (c === KEY.LEFT) {
+        if (L.topSel > 0) L.topSel--;
+        else { L.zone = 'brand'; L.topSel = BRAND.length - 1; }
+      }
+      else if (c === KEY.RIGHT) L.topSel = Math.min(TOP().length - 1, L.topSel + 1);
+      else if (c === KEY.DOWN) L.zone = 'list';
+      else if (c === KEY.ENTER) {
+        var tid = TOP()[L.topSel];
+        if (tid === 'q') { $('q').focus(); }
+        else if (tid === 'btn-settings') { openSettings(); }
+        else if (tid === 'btn-all') setMode(0);
+        else if (tid === 'btn-recent') setMode(1);
+        else if (tid === 'btn-fav') setMode(2);
       } else return false;
       listRender();
       return true;
@@ -289,12 +355,17 @@
   function setMode(m) {
     L.mode = m;
     $('q').value = '';
-    listFilter('');
+    if (L.zone === 'top') L.topSel = clamp(L.topSel, 0, TOP().length - 1);
+    updateModeUI();
+    if (m === 3 && !M.loaded) loadMovies();
+    else listFilter('');
   }
 
   function listOpenSelected() {
     var it = L.view[L.sel];
-    if (it) openSeries(it[0], it[1]);
+    if (!it) return;
+    if (L.mode === 3 || it[0].indexOf('fp:') === 0) openMovie(it[0]);
+    else openSeries(it[0], it[1]);
   }
 
   function loadSeriesList() {
@@ -316,6 +387,112 @@
       n.textContent = t('server_error') + ' (' + err.message + ')';
       n.classList.remove('hidden');
     });
+  }
+
+  // ------------------------------------------------------------------- movies
+  var M = { all: [], loaded: false, page: 0, loading: false, done: false };
+  var movieSearchTimer = null;
+
+  function loadMovies() {
+    if (M.loading || M.done) return;
+    M.loading = true;
+    if (!M.all.length) busy(true);
+    var page = M.page + 1;
+    api('/api/fp/movies?page=' + page).then(function (movies) {
+      M.loading = false;
+      busy(false);
+      M.page = page;
+      if (!movies.length) { M.done = true; M.loaded = true; }
+      else {
+        movies.forEach(function (m) {
+          var label = m.title + (m.year ? ' (' + m.year + ')' : '');
+          var key = sortKey(m.title);
+          M.all.push(['fp:' + m.slug, label, key, groupOf(key)]);
+        });
+        M.loaded = true;
+      }
+      $('count').textContent = t('movies_count', M.all.length);
+      if (L.mode === 3) listFilter($('q').value);
+      if (!M.done && M.page < 5) loadMovies();
+    }).catch(function (err) {
+      M.loading = false;
+      busy(false);
+      if (!M.all.length) {
+        $('list-empty').textContent = t('movies_error') + ' (' + err.message + ')';
+        $('list-empty').classList.remove('hidden');
+      }
+    });
+  }
+
+  function loadMoreMovies() {
+    if (M.done || M.loading || L.mode !== 3 || $('q').value.trim()) return;
+    loadMovies();
+  }
+
+  function movieSearchApi(q) {
+    clearTimeout(movieSearchTimer);
+    q = (q || '').trim();
+    if (!q) { listFilter(''); return; }
+    movieSearchTimer = setTimeout(function () {
+      api('/api/fp/search?q=' + encodeURIComponent(q)).then(function (movies) {
+        if (L.mode !== 3 || $('q').value.trim() !== q) return;
+        L.view = movies.map(function (m) {
+          var label = m.title + (m.year ? ' (' + m.year + ')' : '');
+          var key = sortKey(m.title);
+          return ['fp:' + m.slug, label, key, groupOf(key)];
+        });
+        L.sel = 0; L.top = 0;
+        computeGroups();
+        $('list-empty').classList.toggle('hidden', L.view.length > 0);
+        $('list-empty').textContent = t('no_movies');
+        listRender();
+      }).catch(function () {});
+    }, 400);
+  }
+
+  function openMovie(fpSlug) {
+    var slug = fpSlug.replace(/^fp:/, '');
+    busy(true);
+    api('/api/fp/movie?slug=' + encodeURIComponent(slug)).then(function (info) {
+      busy(false);
+      if (!info.hosters || !info.hosters.length) { toast(t('no_movie_hosters')); return; }
+      var label = info.title + (info.year ? ' (' + info.year + ')' : '');
+      H.fpMode = true;
+      H.fpSlug = slug;
+      H.fpTitle = label;
+      H.items = info.hosters.map(function (h) { return { provider: h.provider, fpUrl: h.url }; });
+      H.sel = 0;
+      H.resumeAt = 0;
+      var pr = getProgress('fp:' + slug, 0, 0);
+      var show = function () {
+        $('h-title').textContent = H.fpTitle;
+        $('h-empty').classList.add('hidden');
+        renderHosters();
+        go('hosters');
+      };
+      if (pr) {
+        askResume(pr[0], function (at) {
+          if (at === 0) clearProgress('fp:' + slug, 0, 0);
+          H.resumeAt = at;
+          show();
+        });
+      } else show();
+    }).catch(fail);
+  }
+
+  function beginMoviePlay(hosters, startIdx, resumeAt) {
+    P.tok++;
+    P.resume = resumeAt || 0;
+    P.lastSave = 0;
+    P.ctx = { slug: 'fp:' + H.fpSlug, season: 0, n: 0, movie: true };
+    P.hosters = hosters;
+    P.marked = false;
+    P.active = true;
+    P.started = false;
+    $('osd-title').textContent = H.fpTitle;
+    $('osd').classList.add('hidden');
+    if (cur() !== 'player') go('player');
+    tryHoster(startIdx, P.tok);
   }
 
   // ------------------------------------------------------------------- series
@@ -358,6 +535,11 @@
       b.setAttribute('data-i', i);
       box.appendChild(b);
     });
+    var active = box.children[V.tabSel];
+    if (active) {
+      var left = active.offsetLeft - box.offsetLeft;
+      box.scrollLeft = Math.max(0, left - box.clientWidth / 2 + active.offsetWidth / 2);
+    }
   }
 
   function firstUnseen() {
@@ -500,12 +682,13 @@
   }
 
   // ------------------------------------------------------------------ hosters
-  var H = { items: [], sel: 0, epIdx: 0 };
+  var H = { items: [], sel: 0, epIdx: 0, fpMode: false, fpSlug: '', fpTitle: '' };
 
   function filterLang(list) { return list.filter(function (h) { return h.langId === langId(); }); }
 
   function openHosters(epIdx, resumeAt) {
     var ep = V.eps[epIdx];
+    H.fpMode = false;
     H.resumeAt = resumeAt || 0;
     H.epIdx = epIdx; H.items = []; H.sel = 0;
     $('h-title').textContent = epTitle(ep);
@@ -527,11 +710,11 @@
       var row = el('div', 'hrow' + (i === H.sel ? ' sel' : ''));
       row.setAttribute('data-i', i);
       row.appendChild(el('span', '', h.provider));
-      row.appendChild(el('span', 'lang', h.langId === 1 ? t('dub_de') : (h.langId === 2 ? t('dub_en') : h.lang)));
+      if (!H.fpMode) row.appendChild(el('span', 'lang', h.langId === 1 ? t('dub_de') : (h.langId === 2 ? t('dub_en') : h.lang)));
       box.appendChild(row);
     });
     var empty = $('h-empty');
-    empty.textContent = t('no_hosters', dubName());
+    empty.textContent = H.fpMode ? t('no_movie_hosters') : t('no_hosters', dubName());
     empty.classList.toggle('hidden', H.items.length > 0);
   }
 
@@ -542,7 +725,8 @@
     else if (c === KEY.ENTER) {
       if (!H.items.length) return true;
       stack.pop();
-      beginPlay(H.epIdx, H.items, H.sel, H.resumeAt);
+      if (H.fpMode) beginMoviePlay(H.items, H.sel, H.resumeAt);
+      else beginPlay(H.epIdx, H.items, H.sel, H.resumeAt);
       return true;
     } else return false;
     renderHosters();
@@ -718,8 +902,10 @@
     if (tok !== P.tok) return;
     if (i >= P.hosters.length) { toast(t('play_failed')); exitPlayer(); return; }
     P.hi = i;
-    showLoading(t('extracting') + ' (' + P.hosters[i].provider + ')');
-    api('/api/stream?play=' + encodeURIComponent(P.hosters[i].play)).then(function (s) {
+    var h = P.hosters[i];
+    showLoading(t('extracting') + ' (' + h.provider + ')');
+    var streamUrl = h.fpUrl ? '/api/fp/stream?url=' + encodeURIComponent(h.fpUrl) : '/api/stream?play=' + encodeURIComponent(h.play);
+    api(streamUrl).then(function (s) {
       if (tok !== P.tok) return;
       var cands = [];
       s.candidates.forEach(function (c) {
@@ -788,12 +974,15 @@
     if (!P.active) return;
     if (P.ctx) clearProgress(P.ctx.slug, P.ctx.season, P.ctx.n);
     markWatched();
-    if (settings.binge) playNext(); else exitPlayer();
+    if (P.ctx && P.ctx.movie) exitPlayer();
+    else if (settings.binge) playNext();
+    else exitPlayer();
   });
 
   function markWatched() {
     var c = P.ctx;
     if (!c) return;
+    if (c.movie) { setSeen(c.slug, 0, 0, true); return; }
     var ep = (c.season === V.season) ? V.eps[c.epIdx] : null;
     if (ep) setSeen(c.slug, c.season, ep.n, true);
   }
@@ -871,8 +1060,8 @@
     if (s === 'player' && P.gate) { closeGate(); exitPlayer(); return true; }
     if (s === 'player') { exitPlayer(); return true; }
     if (s === 'list') {
-      if ($('q').value) { $('q').value = ''; L.zone = 'list'; listFilter(''); return true; }
-      if (L.zone === 'top') { L.zone = 'list'; listRender(); return true; }
+      if ($('q').value) { $('q').value = ''; L.zone = 'list'; if (L.mode === 3) movieSearchApi(''); else listFilter(''); return true; }
+      if (L.zone === 'top' || L.zone === 'brand') { L.zone = 'list'; listRender(); return true; }
       if (L.mode !== 0) { setMode(0); return true; }
       return false; // main menu: let the system show its exit dialog
     }
@@ -936,7 +1125,10 @@
     if (handled) e.preventDefault();
   });
 
-  $('q').addEventListener('input', function () { listFilter($('q').value); });
+  $('q').addEventListener('input', function () {
+    if (L.mode === 3) movieSearchApi($('q').value);
+    else listFilter($('q').value);
+  });
   $('q').addEventListener('focus', function () { L.zone = 'top'; L.topSel = 0; listRender(); });
 
   // ------------------------------------------------------------ pointer input
@@ -957,6 +1149,8 @@
   $('btn-all').addEventListener('click', function () { setMode(0); });
   $('btn-recent').addEventListener('click', function () { setMode(1); });
   $('btn-fav').addEventListener('click', function () { setMode(2); });
+  $('btn-series').addEventListener('click', function () { setMode(0); });
+  $('btn-movies').addEventListener('click', function () { setMode(3); });
   $('v-title').addEventListener('click', toggleFav);
   $('v-tabs').addEventListener('click', function (e) {
     var i = indexOf(e.target, '.tab');
@@ -979,7 +1173,8 @@
     if (i < 0) return;
     H.sel = i;
     stack.pop();
-    beginPlay(H.epIdx, H.items, H.sel, H.resumeAt);
+    if (H.fpMode) beginMoviePlay(H.items, H.sel, H.resumeAt);
+    else beginPlay(H.epIdx, H.items, H.sel, H.resumeAt);
   });
   $('set-list').addEventListener('click', function (e) {
     var i = indexOf(e.target, '.hrow');

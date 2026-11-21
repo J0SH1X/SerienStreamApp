@@ -8,6 +8,11 @@
         app:actionViewClass="androidx.appcompat.widget.SearchView"
         app:showAsAction="always|collapseActionView" />
     <item
+        android:id="@+id/action_fav"
+        android:title="☆"
+        android:visible="false"
+        app:showAsAction="always" />
+    <item
         android:id="@+id/action_binge"
         android:checkable="true"
         android:title="@string/binge_mode"

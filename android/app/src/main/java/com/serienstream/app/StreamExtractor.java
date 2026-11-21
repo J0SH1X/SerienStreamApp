@@ -27,6 +27,16 @@ public class StreamExtractor {
     private WebView webView;
     private final AtomicBoolean found = new AtomicBoolean(false);
 
+    private volatile String pageUrl;
+
+    /** URL of the page that was loaded when the stream was found (used for Referer/Origin). */
+    public String getPageUrl() { return pageUrl; }
+
+    private void foundStream(Callback callback, String url) {
+        try { if (webView != null) pageUrl = webView.getUrl(); } catch (Exception ignored) {}
+        callback.onStreamFound(url);
+    }
+
     public StreamExtractor(Context context) {
         this.context = context;
     }
@@ -54,7 +64,7 @@ public class StreamExtractor {
                     if (isStreamUrl(url) && found.compareAndSet(false, true)) {
                         String streamUrl = request.getUrl().toString();
                         mainHandler.post(() -> {
-                            callback.onStreamFound(streamUrl);
+                            foundStream(callback, streamUrl);
                             cleanup();
                         });
                         return new WebResourceResponse("text/plain", "utf-8", null);
@@ -99,7 +109,7 @@ public class StreamExtractor {
                             if (value != null) {
                                 String cleaned = value.replace("\"", "").trim();
                                 if (!cleaned.isEmpty() && cleaned.startsWith("http") && found.compareAndSet(false, true)) {
-                                    callback.onStreamFound(cleaned);
+                                    foundStream(callback, cleaned);
                                     cleanup();
                                 }
                             }
@@ -130,7 +140,7 @@ public class StreamExtractor {
                                     if (value != null) {
                                         String cleaned = value.replace("\"", "").trim();
                                         if (!cleaned.isEmpty() && cleaned.startsWith("http") && found.compareAndSet(false, true)) {
-                                            callback.onStreamFound(cleaned);
+                                            foundStream(callback, cleaned);
                                             cleanup();
                                         }
                                     }

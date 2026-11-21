@@ -2,7 +2,7 @@
   'use strict';
 
   var KEY = { ENTER: 13, LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ESC: 27, BKSP: 8, PGUP: 33, PGDN: 34,
-    BACK: 461, BACK2: 166, PLAY: 415, PAUSE: 19, STOP: 413, RW: 412, FF: 417, YELLOW: 405, SPACE: 32 };
+    BACK: 461, BACK2: 166, RED: 403, PLAY: 415, PAUSE: 19, STOP: 413, RW: 412, FF: 417, YELLOW: 405, SPACE: 32 };
 
   var DICT = {
     de: {
@@ -16,8 +16,11 @@
       login_title: 'Anmelden', login_email: 'E-Mail', login_pass: 'Passwort', login_btn: 'Anmelden', login_ok: 'Erfolgreich angemeldet!', login_fail: 'Anmeldung fehlgeschlagen',
       no_results: 'Keine Serien gefunden', server_error: 'Serienliste nicht ladbar – OK zum Wiederholen',
       episode: 'Episode %1',
+      tab_all: 'Alle', tab_recent: 'Kürzlich gesehen', tab_fav: 'Favoriten',
+      empty_recent: 'Noch nichts gesehen', empty_favs: 'Noch keine Favoriten',
+      resume_title: 'Wiedergabe fortsetzen?', resume_at: 'Fortsetzen bei %1', restart: 'Von vorne',
       hint_list: '◄ ► Buchstabe   ▲ ▼ Serie   OK Öffnen   Zurück Beenden',
-      hint_series: '◄ ► Staffel   ▲ ▼ Episode   OK Abspielen   OK halten: Gesehen markieren   Zurück',
+      hint_series: '◄ ► Staffel   ▲ ▼ Episode   OK Abspielen   OK halten: Gesehen   Rot: Favorit   Zurück',
       hint_hosters: '▲ ▼ Hoster   OK Abspielen   Zurück',
       hint_settings: '▲ ▼ Auswahl   OK / ◄ ► Ändern   Zurück'
     },
@@ -32,8 +35,11 @@
       login_title: 'Log in', login_email: 'Email', login_pass: 'Password', login_btn: 'Log in', login_ok: 'Login successful!', login_fail: 'Login failed',
       no_results: 'No series found', server_error: 'Could not load series list – press OK to retry',
       episode: 'Episode %1',
+      tab_all: 'All', tab_recent: 'Recently watched', tab_fav: 'Favorites',
+      empty_recent: 'Nothing watched yet', empty_favs: 'No favorites yet',
+      resume_title: 'Resume playback?', resume_at: 'Resume at %1', restart: 'Start over',
       hint_list: '◄ ► Letter   ▲ ▼ Series   OK Open   Back Exit',
-      hint_series: '◄ ► Season   ▲ ▼ Episode   OK Play   Hold OK: mark as seen   Back',
+      hint_series: '◄ ► Season   ▲ ▼ Episode   OK Play   Hold OK: mark as seen   Red: favorite   Back',
       hint_hosters: '▲ ▼ Hoster   OK Play   Back',
       hint_settings: '▲ ▼ Select   OK / ◄ ► Change   Back'
     }
@@ -78,6 +84,34 @@
     if (on) seen[seenKey(slug, s, e)] = 1; else delete seen[seenKey(slug, s, e)];
     save('ss.seen', seen);
   }
+
+  // resume positions, recently watched (last 10), favorites - all in localStorage on the device
+  var progress = load('ss.progress', {});
+  var recent = load('ss.recent', []);
+  var favs = load('ss.favs', {});
+
+  function getProgress(slug, s, e) { return progress[seenKey(slug, s, e)] || null; }
+  function setProgress(slug, s, e, pos, dur) {
+    var k = seenKey(slug, s, e);
+    if (pos < 15 || !(dur > 0)) return;
+    if (pos > dur * 0.95) delete progress[k]; else progress[k] = [Math.floor(pos), Math.floor(dur)];
+    save('ss.progress', progress);
+  }
+  function clearProgress(slug, s, e) { delete progress[seenKey(slug, s, e)]; save('ss.progress', progress); }
+  function addRecent(slug, title) {
+    recent = recent.filter(function (r) { return r[0] !== slug; });
+    recent.unshift([slug, title]);
+    recent = recent.slice(0, 10);
+    save('ss.recent', recent);
+  }
+  function isFav(slug) { return Object.prototype.hasOwnProperty.call(favs, slug); }
+  function toggleFav() {
+    if (!V.slug) return;
+    if (isFav(V.slug)) delete favs[V.slug]; else favs[V.slug] = V.title;
+    save('ss.favs', favs);
+    setVTitle();
+  }
+  function setVTitle() { $('v-title').textContent = (isFav(V.slug) ? '\u2605 ' : '') + V.title; }
 
   function api(path) {
     return fetch(path).then(function (r) {
@@ -128,12 +162,14 @@
     document.body.classList.toggle('playing', c === 'player');
     document.body.classList.toggle('sub', c !== 'list');
     updateHint();
-    if (c === 'list') listRender();
+    if (c === 'list') { if (L.mode !== 0 && !$('q').value) listFilter(''); else listRender(); }
   }
   function updateHint() { $('hint').textContent = t('hint_' + (cur() === 'player' ? 'list' : cur())); }
 
   // --------------------------------------------------------------------- list
-  var L = { all: [], view: [], groups: [], sel: 0, top: 0, rowH: 64, n: 12, rows: [], zone: 'list', topSel: 0 };
+  var L = { all: [], view: [], groups: [], sel: 0, top: 0, rowH: 64, n: 12, rows: [], zone: 'list', topSel: 0, mode: 0 };
+  var TOP = ['q', 'btn-all', 'btn-recent', 'btn-fav', 'btn-settings'];
+  var pendingResume = null;
 
   function initList() {
     var rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
@@ -168,12 +204,25 @@
 
   function listFilter(q) {
     q = (q || '').toLowerCase().trim();
-    L.view = !q ? L.all : L.all.filter(function (it) { return it[2].indexOf(q) >= 0 || it[1].toLowerCase().indexOf(q) >= 0; });
+    if (q) L.view = L.all.filter(function (it) { return it[2].indexOf(q) >= 0 || it[1].toLowerCase().indexOf(q) >= 0; });
+    else if (L.mode === 0) L.view = L.all;
+    else {
+      var by = {};
+      L.all.forEach(function (it) { by[it[0]] = it; });
+      var icon = L.mode === 1 ? '\u23F1' : '\u2605';
+      var src = L.mode === 1 ? recent.slice() : Object.keys(favs).map(function (k) { return [k, favs[k]]; })
+        .sort(function (a, b) { return a[1].toLowerCase() < b[1].toLowerCase() ? -1 : 1; });
+      L.view = src.map(function (r) {
+        var it = by[r[0]];
+        return [r[0], it ? it[1] : r[1], it ? it[2] : r[1].toLowerCase(), icon];
+      });
+    }
     L.sel = 0;
     L.top = 0;
     computeGroups();
-    $('list-empty').classList.toggle('hidden', L.view.length > 0 || !L.all.length);
-    $('list-empty').textContent = t('no_results');
+    var showEmpty = L.view.length === 0 && (L.all.length > 0 || (L.mode !== 0 && !q));
+    $('list-empty').classList.toggle('hidden', !showEmpty);
+    $('list-empty').textContent = t(q || L.mode === 0 ? 'no_results' : L.mode === 1 ? 'empty_recent' : 'empty_favs');
     listRender();
   }
 
@@ -191,8 +240,8 @@
     }
     $('big-letter').textContent = L.view.length ? L.view[L.sel][3] : '–';
     $('pos').textContent = L.view.length ? (L.sel + 1) + ' / ' + L.view.length : '';
-    $('q').classList.toggle('sel', L.zone === 'top' && L.topSel === 0);
-    $('btn-settings').classList.toggle('sel', L.zone === 'top' && L.topSel === 1);
+    TOP.forEach(function (id, i) { $(id).classList.toggle('sel', L.zone === 'top' && L.topSel === i); });
+    ['btn-all', 'btn-recent', 'btn-fav'].forEach(function (id, i) { $(id).classList.toggle('on', L.mode === i); });
   }
 
   function listSet(idx, align) {
@@ -207,16 +256,18 @@
   function listKey(e) {
     var c = e.keyCode;
     if (L.zone === 'top') {
-      if (c === KEY.LEFT) L.topSel = 0;
-      else if (c === KEY.RIGHT) L.topSel = 1;
+      if (c === KEY.LEFT) L.topSel = Math.max(0, L.topSel - 1);
+      else if (c === KEY.RIGHT) L.topSel = Math.min(TOP.length - 1, L.topSel + 1);
       else if (c === KEY.DOWN) L.zone = 'list';
       else if (c === KEY.ENTER) {
-        if (L.topSel === 0) { $('q').focus(); } else { openSettings(); }
+        if (L.topSel === 0) { $('q').focus(); }
+        else if (L.topSel === 4) { openSettings(); }
+        else setMode(L.topSel - 1);
       } else return false;
       listRender();
       return true;
     }
-    if (!L.all.length && c === KEY.ENTER) { loadSeriesList(); return true; }
+    if (!L.all.length && L.mode === 0 && c === KEY.ENTER) { loadSeriesList(); return true; }
     if (c === KEY.DOWN) listSet(L.sel + 1);
     else if (c === KEY.UP) { if (L.sel === 0) { L.zone = 'top'; listRender(); } else listSet(L.sel - 1); }
     else if (c === KEY.PGDN) listSet(L.sel + L.n - 1, true);
@@ -233,6 +284,12 @@
     } else if (c === KEY.ENTER) { listOpenSelected(); }
     else return false;
     return true;
+  }
+
+  function setMode(m) {
+    L.mode = m;
+    $('q').value = '';
+    listFilter('');
   }
 
   function listOpenSelected() {
@@ -267,7 +324,7 @@
   function openSeries(slug, title, opts) {
     V.slug = slug; V.title = title; V.seasons = []; V.season = null; V.eps = []; V.zone = 'eps'; V.epSel = 0; V.tabSel = 0;
     var tok = ++V.tok;
-    $('v-title').textContent = title;
+    setVTitle();
     $('v-desc').textContent = '';
     $('v-tabs').innerHTML = '';
     $('v-eps').innerHTML = '';
@@ -276,7 +333,7 @@
     api('/api/serie?slug=' + encodeURIComponent(slug)).then(function (info) {
       if (tok !== V.tok) return null;
       V.seasons = info.seasons;
-      if (info.title) { V.title = info.title; $('v-title').textContent = info.title; }
+      if (info.title) { V.title = info.title; setVTitle(); }
       $('v-desc').textContent = info.description || '';
       renderTabs();
       var first = opts && V.seasons.indexOf(opts.season) >= 0 ? opts.season : V.seasons[0];
@@ -285,7 +342,7 @@
       busy(false);
       if (opts && opts.ep && tok === V.tok) {
         for (var i = 0; i < V.eps.length; i++) {
-          if (V.eps[i].n === opts.ep) { V.epSel = i; renderEps(); startEpisode(i); break; }
+          if (V.eps[i].n === opts.ep) { V.epSel = i; renderEps(); startEpisode(i, (getProgress(V.slug, V.season, opts.ep) || [0])[0]); break; }
         }
       }
     }).catch(fail);
@@ -330,6 +387,8 @@
       row.appendChild(el('div', 'ep-num', 'E' + ep.n));
       var txt = el('div', 'ep-text');
       txt.appendChild(el('div', 'ep-title', epTitle(ep)));
+      var pr = isSeen(V.slug, V.season, ep.n) ? null : getProgress(V.slug, V.season, ep.n);
+      if (pr) txt.appendChild(el('div', 'ep-resume', '\u25B6 ' + fmt(pr[0]) + ' / ' + fmt(pr[1])));
       var sub = epSub(ep);
       if (sub) txt.appendChild(el('div', 'ep-sub', sub));
       row.appendChild(txt);
@@ -378,6 +437,7 @@
     } else if (c === KEY.PGDN) moveEpSel(8);
     else if (c === KEY.PGUP) moveEpSel(-8);
     else if (c === KEY.YELLOW) toggleSeenSelected();
+    else if (c === KEY.RED) toggleFav();
     else if (c === KEY.ENTER) {
       if (!e.repeat) {
         V.enterArmed = true;
@@ -395,8 +455,48 @@
   });
 
   function activateEpisode() {
-    if (!V.eps[V.epSel]) return;
-    if (settings.binge) { startEpisode(V.epSel); } else { openHosters(V.epSel); }
+    var ep = V.eps[V.epSel];
+    if (!ep) return;
+    var idx = V.epSel;
+    var pr = getProgress(V.slug, V.season, ep.n);
+    var go2 = function (at) {
+      if (settings.binge) { startEpisode(idx, at); } else { openHosters(idx, at); }
+    };
+    if (!pr) { go2(0); return; }
+    askResume(pr[0], function (at) {
+      if (at === 0) clearProgress(V.slug, V.season, ep.n);
+      go2(at);
+    });
+  }
+
+  // resume / restart dialog
+  var D = { open: false, sel: 0, cb: null, pos: 0 };
+  function askResume(pos, cb) {
+    D.open = true; D.sel = 0; D.cb = cb; D.pos = pos;
+    $('dlg-title').textContent = t('resume_title');
+    renderDlg();
+    $('dlg').classList.remove('hidden');
+  }
+  function renderDlg() {
+    var box = $('dlg-btns');
+    box.innerHTML = '';
+    [t('resume_at', fmt(D.pos)), t('restart')].forEach(function (label, i) {
+      var b = el('div', 'dbtn' + (i === D.sel ? ' sel' : ''), label);
+      b.setAttribute('data-i', i);
+      box.appendChild(b);
+    });
+  }
+  function closeDlg(choice) {
+    D.open = false;
+    $('dlg').classList.add('hidden');
+    var cb = D.cb; D.cb = null;
+    if (choice !== null && cb) cb(choice === 0 ? D.pos : 0);
+  }
+  function dlgKey(c) {
+    if (c === KEY.LEFT || c === KEY.UP) D.sel = 0;
+    else if (c === KEY.RIGHT || c === KEY.DOWN) D.sel = 1;
+    else if (c === KEY.ENTER) { closeDlg(D.sel); return; }
+    renderDlg();
   }
 
   // ------------------------------------------------------------------ hosters
@@ -404,8 +504,9 @@
 
   function filterLang(list) { return list.filter(function (h) { return h.langId === langId(); }); }
 
-  function openHosters(epIdx) {
+  function openHosters(epIdx, resumeAt) {
     var ep = V.eps[epIdx];
+    H.resumeAt = resumeAt || 0;
     H.epIdx = epIdx; H.items = []; H.sel = 0;
     $('h-title').textContent = epTitle(ep);
     $('h-list').innerHTML = '';
@@ -441,7 +542,7 @@
     else if (c === KEY.ENTER) {
       if (!H.items.length) return true;
       stack.pop();
-      beginPlay(H.epIdx, H.items, H.sel);
+      beginPlay(H.epIdx, H.items, H.sel, H.resumeAt);
       return true;
     } else return false;
     renderHosters();
@@ -449,7 +550,7 @@
   }
 
   // ----------------------------------------------------------------- settings
-  var T = { sel: 0 };
+  var T = { sel: 0, login: false };
   var accountStatus = '';
 
   function checkAccount() {
@@ -479,7 +580,7 @@
     if (V.eps.length) { renderTabs(); renderEps(); }
     if (L.all.length) listFilter($('q').value);
   }
-  function openSettings() { T.sel = 0; checkAccount(); renderSettings(); go('settings'); }
+  function openSettings() { T.sel = 0; T.login = false; checkAccount(); renderSettings(); go('settings'); }
   function settingsKey(e) {
     var c = e.keyCode;
     var rows = settingRows();
@@ -487,7 +588,7 @@
     else if (c === KEY.UP) T.sel = clamp(T.sel - 1, 0, rows.length - 1);
     else if (c === KEY.ENTER || c === KEY.LEFT || c === KEY.RIGHT) rows[T.sel].toggle();
     else return false;
-    renderSettings();
+    if (!T.login) renderSettings();
     return true;
   }
 
@@ -496,6 +597,7 @@
 
   function openLogin() {
     LG.sel = 0;
+    T.login = true;
     var box = $('set-list');
     box.innerHTML = '';
     var title = el('h2', '', t('login_title'));
@@ -566,10 +668,13 @@
     $('osd-time').textContent = fmt(c) + ' / ' + fmt(d);
   }
 
-  function beginPlay(epIdx, hosters, startIdx) {
+  function beginPlay(epIdx, hosters, startIdx, resumeAt) {
     var ep = V.eps[epIdx];
     P.tok++;
-    P.ctx = { slug: V.slug, season: V.season, epIdx: epIdx };
+    P.resume = resumeAt || 0;
+    P.lastSave = 0;
+    P.ctx = { slug: V.slug, season: V.season, epIdx: epIdx, n: ep.n };
+    addRecent(V.slug, V.title);
     P.hosters = hosters;
     P.marked = false;
     P.active = true;
@@ -579,11 +684,14 @@
     tryHoster(startIdx, P.tok);
   }
 
-  function startEpisode(epIdx) {
+  function startEpisode(epIdx, resumeAt) {
     var ep = V.eps[epIdx];
     P.tok++;
     var tok = P.tok;
-    P.ctx = { slug: V.slug, season: V.season, epIdx: epIdx };
+    P.resume = resumeAt || 0;
+    P.lastSave = 0;
+    P.ctx = { slug: V.slug, season: V.season, epIdx: epIdx, n: ep.n };
+    addRecent(V.slug, V.title);
     P.active = true;
     $('osd-title').textContent = V.title + ' — S' + V.season + ' E' + ep.n + ' — ' + epTitle(ep);
     $('osd').classList.add('hidden');
@@ -648,9 +756,18 @@
   });
   video.addEventListener('waiting', function () { if (P.active && P.started) showLoading(''); });
   video.addEventListener('canplay', function () { if (P.active && P.started) hideLoading(); });
+  function saveProgressNow() {
+    var c = P.ctx;
+    if (!c || !P.active || !P.started || P.resume > 0) return;
+    setProgress(c.slug, c.season, c.n, video.currentTime, video.duration);
+  }
+  document.addEventListener('visibilitychange', function () { if (document.hidden) saveProgressNow(); });
+  window.addEventListener('pagehide', saveProgressNow);
+
   video.addEventListener('timeupdate', function () {
     if (!P.active) return;
     updateOsd();
+    if (Date.now() - (P.lastSave || 0) > 5000) { P.lastSave = Date.now(); saveProgressNow(); }
     if (!P.marked && video.duration > 60 && video.currentTime / video.duration >= 0.8) {
       P.marked = true;
       markWatched();
@@ -665,6 +782,7 @@
   });
   video.addEventListener('ended', function () {
     if (!P.active) return;
+    if (P.ctx) clearProgress(P.ctx.slug, P.ctx.season, P.ctx.n);
     markWatched();
     if (settings.binge) playNext(); else exitPlayer();
   });
@@ -699,6 +817,8 @@
   }
 
   function exitPlayer() {
+    saveProgressNow();
+    P.resume = 0;
     P.tok++;
     P.active = false;
     if (P.gate) closeGate();
@@ -743,20 +863,49 @@
 
   function goBack() {
     var s = cur();
+    if (D.open) { closeDlg(null); return true; }
     if (s === 'player' && P.gate) { closeGate(); exitPlayer(); return true; }
     if (s === 'player') { exitPlayer(); return true; }
     if (s === 'list') {
       if ($('q').value) { $('q').value = ''; L.zone = 'list'; listFilter(''); return true; }
       if (L.zone === 'top') { L.zone = 'list'; listRender(); return true; }
-      return false;
+      if (L.mode !== 0) { setMode(0); return true; }
+      return false; // main menu: let the system show its exit dialog
     }
     pop();
     return true;
   }
 
+  var backHandled = false, lastBackAt = 0;
+  // webOS can act on the Back key at keyup / via history, so swallow those too while we handled it
+  window.addEventListener('keyup', function (e) {
+    if (isBack(e.keyCode) && backHandled) { e.preventDefault(); e.stopPropagation(); backHandled = false; }
+  }, true);
+  window.__keylog = [];
+  ['keydown', 'keyup'].forEach(function (tp) {
+    window.addEventListener(tp, function (e) {
+      window.__keylog.push(tp + ':' + e.keyCode + ':' + (e.defaultPrevented ? 'P' : '-'));
+      if (window.__keylog.length > 40) window.__keylog.shift();
+    }, false);
+  });
+  try {
+    history.pushState({ a: 1 }, '');
+    window.addEventListener('popstate', function () {
+      // history-based Back: if the keydown path already handled this press, just restore the entry
+      if (Date.now() - lastBackAt < 600) { history.pushState({ a: 1 }, ''); return; }
+      if (goBack()) history.pushState({ a: 1 }, '');
+    });
+  } catch (err) { /* ignore */ }
+
   document.addEventListener('keydown', function (e) {
     var c = e.keyCode;
     var q = $('q');
+
+    if (D.open) {
+      e.preventDefault(); e.stopPropagation();
+      if (isBack(c)) closeDlg(null); else dlgKey(c);
+      return;
+    }
 
     if (document.activeElement === q) {
       if (isBack(c)) { q.blur(); L.zone = 'top'; listRender(); e.preventDefault(); e.stopPropagation(); return; }
@@ -776,9 +925,8 @@
 
     var s = cur();
     if (isBack(c) || c === KEY.BKSP) {
-      e.preventDefault();
-      e.stopPropagation();
-      goBack();
+      backHandled = goBack();
+      if (backHandled) { lastBackAt = Date.now(); e.preventDefault(); e.stopPropagation(); }
       return;
     }
 
@@ -809,6 +957,10 @@
   });
   $('list').addEventListener('wheel', function (e) { e.preventDefault(); listSet(L.sel + (e.deltaY > 0 ? 3 : -3)); });
   $('btn-settings').addEventListener('click', openSettings);
+  $('btn-all').addEventListener('click', function () { setMode(0); });
+  $('btn-recent').addEventListener('click', function () { setMode(1); });
+  $('btn-fav').addEventListener('click', function () { setMode(2); });
+  $('v-title').addEventListener('click', toggleFav);
   $('v-tabs').addEventListener('click', function (e) {
     var i = indexOf(e.target, '.tab');
     if (i < 0) return;
@@ -830,14 +982,18 @@
     if (i < 0) return;
     H.sel = i;
     stack.pop();
-    beginPlay(H.epIdx, H.items, H.sel);
+    beginPlay(H.epIdx, H.items, H.sel, H.resumeAt);
   });
   $('set-list').addEventListener('click', function (e) {
     var i = indexOf(e.target, '.hrow');
     if (i < 0) return;
     T.sel = i;
     settingRows()[i].toggle();
-    renderSettings();
+    if (!T.login) renderSettings();
+  });
+  $('dlg-btns').addEventListener('click', function (e) {
+    var i = indexOf(e.target, '.dbtn');
+    if (i >= 0) closeDlg(i);
   });
   $('s-player').addEventListener('click', function () { if (P.active && P.started) togglePause(); });
 

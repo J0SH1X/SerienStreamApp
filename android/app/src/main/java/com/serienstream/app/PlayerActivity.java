@@ -1,6 +1,12 @@
 package com.serienstream.app;
 
+import android.app.PictureInPictureParams;
 import android.content.Context;
+import android.content.res.Configuration;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Rational;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.net.Uri;
@@ -35,8 +41,13 @@ public class PlayerActivity extends AppCompatActivity {
     public static final String EXTRA_ENDED = "ended";
     private static final String EXTRA_EMBED_URLS = "embed_urls";
     private static final String EXTRA_TITLE = "title";
+    private static final String EXTRA_SLUG = "slug";
+    private static final String EXTRA_SEASON = "season";
+    private static final String EXTRA_EPISODE = "episode";
+    private static final String EXTRA_START = "start_ms";
     private static final String UA = "Mozilla/5.0 (Linux; Android 14; SM-S926B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
-    private static final String REFERER = "https://arianathankspecial.com/";
+    private static final String FALLBACK_REFERER = "https://arianathankspecial.com/";
+    private String referer = FALLBACK_REFERER;
 
     private ExoPlayer player;
     private PlayerView playerView;
@@ -48,9 +59,23 @@ public class PlayerActivity extends AppCompatActivity {
     private String title;
     private int attempt = 0;
     private boolean external;
+    private String slug;
+    private int season, episode;
+    private long startMs;
+    private boolean ended;
+    private boolean wantPlay = true;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable saver = new Runnable() {
+        @Override public void run() { saveProgress(); handler.postDelayed(this, 5000); }
+    };
 
-    public static Intent newIntent(Context ctx, ArrayList<String> embedUrls, String title) {
+    public static Intent newIntent(Context ctx, ArrayList<String> embedUrls, String title,
+                                   String slug, int season, int episode, long startMs) {
         Intent i = new Intent(ctx, PlayerActivity.class);
+        i.putExtra(EXTRA_SLUG, slug);
+        i.putExtra(EXTRA_SEASON, season);
+        i.putExtra(EXTRA_EPISODE, episode);
+        i.putExtra(EXTRA_START, startMs);
         i.putStringArrayListExtra(EXTRA_EMBED_URLS, embedUrls);
         i.putExtra(EXTRA_TITLE, title);
         return i;
@@ -75,6 +100,10 @@ public class PlayerActivity extends AppCompatActivity {
         embedUrls = getIntent().getStringArrayListExtra(EXTRA_EMBED_URLS);
         title = getIntent().getStringExtra(EXTRA_TITLE);
         external = Prefs.isExternalPlayer(this);
+        slug = getIntent().getStringExtra(EXTRA_SLUG);
+        season = getIntent().getIntExtra(EXTRA_SEASON, 0);
+        episode = getIntent().getIntExtra(EXTRA_EPISODE, 0);
+        startMs = getIntent().getLongExtra(EXTRA_START, 0);
 
         if (embedUrls == null || embedUrls.isEmpty()) {
             Toast.makeText(this, R.string.player_no_url, Toast.LENGTH_SHORT).show();
@@ -93,6 +122,8 @@ public class PlayerActivity extends AppCompatActivity {
         extractor.extract(embedUrls.get(attempt), new StreamExtractor.Callback() {
             @Override
             public void onStreamFound(String url) {
+                if (isFinishing() || isDestroyed()) return;
+                referer = refererFor(extractor != null ? extractor.getPageUrl() : null, embedUrls.get(attempt));
                 if (external) {
                     offerExternal(url);
                 } else {
@@ -106,6 +137,16 @@ public class PlayerActivity extends AppCompatActivity {
                 failAttempt(message);
             }
         });
+    }
+
+    private static String refererFor(String pageUrl, String embedUrl) {
+        for (String u : new String[]{pageUrl, embedUrl}) {
+            try {
+                Uri p = Uri.parse(u);
+                if (p.getScheme() != null && p.getHost() != null) return p.getScheme() + "://" + p.getHost() + "/";
+            } catch (Exception ignored) {}
+        }
+        return FALLBACK_REFERER;
     }
 
     private void failAttempt(String message) {
@@ -124,8 +165,8 @@ public class PlayerActivity extends AppCompatActivity {
         playerView.setPlayer(player);
 
         Map<String, String> headers = new HashMap<>();
-        headers.put("Referer", REFERER);
-        headers.put("Origin", "https://arianathankspecial.com");
+        headers.put("Referer", referer);
+        headers.put("Origin", referer.replaceAll("/$", ""));
 
         DefaultHttpDataSource.Factory dataSourceFactory = new DefaultHttpDataSource.Factory()
                 .setDefaultRequestProperties(headers)
@@ -143,8 +184,11 @@ public class PlayerActivity extends AppCompatActivity {
         }
 
         player.setMediaSource(mediaSource);
+        if (startMs > 0) player.seekTo(startMs);
         player.prepare();
-        player.setPlayWhenReady(true);
+        player.setPlayWhenReady(wantPlay && getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED));
+        handler.removeCallbacks(saver);
+        handler.postDelayed(saver, 5000);
 
         player.addListener(new Player.Listener() {
             @Override
@@ -153,6 +197,8 @@ public class PlayerActivity extends AppCompatActivity {
                     loadingOverlay.setVisibility(View.GONE);
                     setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
                 } else if (state == Player.STATE_ENDED) {
+                    ended = true;
+                    if (slug != null) Prefs.clearProgress(PlayerActivity.this, slug, season, episode);
                     setResult(RESULT_OK, new Intent().putExtra(EXTRA_ENDED, true));
                     finish();
                 }
@@ -173,7 +219,7 @@ public class PlayerActivity extends AppCompatActivity {
         Intent intent = new Intent(Intent.ACTION_VIEW);
         intent.setDataAndType(Uri.parse(streamUrl), "video/*");
         intent.putExtra("title", title);
-        intent.putExtra("headers", new String[]{"Referer", REFERER, "User-Agent", UA});
+        intent.putExtra("headers", new String[]{"Referer", referer, "User-Agent", UA});
         try {
             startActivity(Intent.createChooser(intent, getString(R.string.player_external)));
         } catch (Exception e) {
@@ -182,21 +228,66 @@ public class PlayerActivity extends AppCompatActivity {
         finish();
     }
 
-    @Override
-    protected void onPause() {
-        super.onPause();
-        if (player != null) player.pause();
+    private void saveProgress() {
+        if (player == null || slug == null || ended) return;
+        long pos = player.getCurrentPosition(), dur = player.getDuration();
+        if (dur <= 0 || player.getPlaybackState() == Player.STATE_IDLE) return;
+        if (pos < 15000 || pos > dur * 0.95) Prefs.clearProgress(this, slug, season, episode);
+        else Prefs.setProgress(this, slug, season, episode, pos, dur);
+    }
+
+    private void enterPip() {
+        if (player == null || Build.VERSION.SDK_INT < 26) return;
+        try {
+            enterPictureInPictureMode(new PictureInPictureParams.Builder()
+                    .setAspectRatio(new Rational(16, 9)).build());
+        } catch (Exception ignored) {}
     }
 
     @Override
-    protected void onResume() {
-        super.onResume();
-        if (player != null) player.play();
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (player != null && player.getPlayWhenReady() && !external) enterPip();
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean inPip, Configuration cfg) {
+        super.onPictureInPictureModeChanged(inPip, cfg);
+        playerView.setUseController(!inPip);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        saveProgress();
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        saveProgress();
+        // in PiP and stopped => user dismissed the PiP window
+        if (Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode()) {
+            finish();
+            return;
+        }
+        if (player != null) {
+            wantPlay = player.getPlayWhenReady();
+            player.pause();
+        }
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (player != null && wantPlay) player.play();
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        handler.removeCallbacks(saver);
+        saveProgress();
         if (extractor != null) extractor.destroy();
         if (player != null) {
             player.release();

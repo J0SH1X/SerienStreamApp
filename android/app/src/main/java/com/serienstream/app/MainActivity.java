@@ -73,6 +73,9 @@ public class MainActivity extends AppCompatActivity {
     private List<SerienStreamApi.EpisodeItem> currentEpisodes = new ArrayList<>();
     private List<Integer> currentSeasons = new ArrayList<>();
     private TextView hosterEmpty;
+    private int listMode = 0; // 0 all, 1 recent, 2 favorites
+    private ChipGroup listTabs;
+    private MenuItem favItem;
 
     private final ActivityResultLauncher<Intent> playerLauncher = registerForActivityResult(
             new ActivityResultContracts.StartActivityForResult(), r -> {
@@ -110,6 +113,14 @@ public class MainActivity extends AppCompatActivity {
         hosterList = findViewById(R.id.hosterList);
         hosterTitle = findViewById(R.id.hosterTitle);
         hosterEmpty = findViewById(R.id.hosterEmpty);
+        listTabs = findViewById(R.id.listTabs);
+        listTabs.setOnCheckedStateChangeListener((g, ids) -> {
+            if (ids.isEmpty()) return;
+            int id = ids.get(0);
+            listMode = id == R.id.tabRecent ? 1 : id == R.id.tabFav ? 2 : 0;
+            applyFilter(lastQuery);
+            seriesList.scrollToPosition(0);
+        });
 
         View root = findViewById(R.id.root);
         ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
@@ -161,6 +172,7 @@ public class MainActivity extends AppCompatActivity {
             @Override public boolean onQueryTextSubmit(String q) { applyFilter(q); return true; }
             @Override public boolean onQueryTextChange(String q) { applyFilter(q); return true; }
         });
+        favItem = toolbar.getMenu().findItem(R.id.action_fav);
         MenuItem bingeItem = toolbar.getMenu().findItem(R.id.action_binge);
         MenuItem settingsItem = toolbar.getMenu().findItem(R.id.action_settings);
         bingeItem.setChecked(binge);
@@ -185,6 +197,12 @@ public class MainActivity extends AppCompatActivity {
                 startActivity(new Intent(this, SettingsActivity.class));
                 return true;
             }
+            if (item.getItemId() == R.id.action_fav && currentSlug != null) {
+                boolean on = !Prefs.isFavorite(this, currentSlug);
+                Prefs.setFavorite(this, currentSlug, currentTitle != null ? currentTitle : currentSlug, on);
+                updateFavIcon();
+                return true;
+            }
             if (item.getItemId() == R.id.action_binge) {
                 binge = !item.isChecked();
                 item.setChecked(binge);
@@ -207,6 +225,8 @@ public class MainActivity extends AppCompatActivity {
         if (s != Screen.LIST && searchItem.isActionViewExpanded()) searchItem.collapseActionView();
         searchItem.setVisible(s == Screen.LIST);
         menu.findItem(R.id.action_binge).setVisible(true);
+        favItem.setVisible(s == Screen.SERIES);
+        if (s == Screen.SERIES) updateFavIcon();
         menu.findItem(R.id.action_settings).setVisible(s == Screen.LIST);
 
         if (s == Screen.LIST) {
@@ -223,6 +243,24 @@ public class MainActivity extends AppCompatActivity {
                         + getString(R.string.episode_short, currentEpisode.number));
             }
         }
+    }
+
+    private void updateFavIcon() {
+        boolean fav = currentSlug != null && Prefs.isFavorite(this, currentSlug);
+        favItem.setTitle(fav ? "★" : "☆");
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (seriesAdapter != null) applyFilterKeepScroll();
+        if (episodesList != null && episodesList.getAdapter() != null)
+            episodesList.getAdapter().notifyDataSetChanged();
+    }
+
+    private void applyFilterKeepScroll() {
+        if (listMode == 0) return;
+        applyFilter(lastQuery);
     }
 
     private void showLoading(boolean on) {
@@ -267,7 +305,24 @@ public class MainActivity extends AppCompatActivity {
         List<Object> rows = new ArrayList<>();
         letterPositions.clear();
 
-        if (q.isEmpty()) {
+        if (q.isEmpty() && listMode != 0) {
+            Map<String, SerienStreamApi.SeriesItem> bySlug = new HashMap<>();
+            for (SerienStreamApi.SeriesItem s : allSeries) bySlug.put(s.slug, s);
+            if (listMode == 1) {
+                for (String[] r : Prefs.recent(this)) {
+                    SerienStreamApi.SeriesItem s = bySlug.get(r[0]);
+                    rows.add(s != null ? s : new SerienStreamApi.SeriesItem(r[1], r[0], ""));
+                }
+            } else {
+                List<SerienStreamApi.SeriesItem> favs = new ArrayList<>();
+                for (String slug : Prefs.favoriteSlugs(this)) {
+                    SerienStreamApi.SeriesItem s = bySlug.get(slug);
+                    if (s != null) favs.add(s);
+                }
+                Collections.sort(favs, (a, b) -> a.sortKey.compareTo(b.sortKey));
+                rows.addAll(favs);
+            }
+        } else if (q.isEmpty()) {
             char last = 0;
             for (SerienStreamApi.SeriesItem s : allSeries) {
                 if (s.group != last) {
@@ -285,8 +340,11 @@ public class MainActivity extends AppCompatActivity {
 
         seriesAdapter.setRows(rows);
         if (changed) seriesList.scrollToPosition(0);
-        alphabetBar.setVisibility(q.isEmpty() ? View.VISIBLE : View.GONE);
-        emptyText.setVisibility(rows.isEmpty() && !allSeries.isEmpty() ? View.VISIBLE : View.GONE);
+        alphabetBar.setVisibility(q.isEmpty() && listMode == 0 ? View.VISIBLE : View.GONE);
+        listTabs.setVisibility(q.isEmpty() ? View.VISIBLE : View.GONE);
+        emptyText.setText(q.isEmpty() && listMode == 1 ? R.string.empty_recent
+                : q.isEmpty() && listMode == 2 ? R.string.empty_favorites : R.string.no_results);
+        emptyText.setVisibility(rows.isEmpty() && (!allSeries.isEmpty() || listMode != 0) ? View.VISIBLE : View.GONE);
     }
 
     private void jumpToLetter(char letter) {
@@ -445,10 +503,32 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
+    private static String fmt(long ms) {
+        long s = ms / 1000;
+        return s >= 3600 ? String.format(Locale.ROOT, "%d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60)
+                : String.format(Locale.ROOT, "%d:%02d", s / 60, s % 60);
+    }
+
     private void launchPlayer(List<String> embedUrls) {
+        final long[] prog = Prefs.getProgress(this, currentSlug, currentSeason, currentEpisode.number);
+        if (prog == null) { doLaunch(embedUrls, 0); return; }
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle(R.string.resume_title)
+                .setCancelable(true)
+                .setPositiveButton(getString(R.string.resume_at, fmt(prog[0])), (d, w) -> doLaunch(embedUrls, prog[0]))
+                .setNegativeButton(R.string.restart, (d, w) -> {
+                    Prefs.clearProgress(this, currentSlug, currentSeason, currentEpisode.number);
+                    doLaunch(embedUrls, 0);
+                })
+                .show();
+    }
+
+    private void doLaunch(List<String> embedUrls, long startMs) {
         String title = (currentTitle != null ? currentTitle + " — " : "")
                 + "S" + currentSeason + " E" + currentEpisode.number;
-        playerLauncher.launch(PlayerActivity.newIntent(this, new ArrayList<>(embedUrls), title));
+        Prefs.addRecent(this, currentSlug, currentTitle != null ? currentTitle : currentSlug);
+        playerLauncher.launch(PlayerActivity.newIntent(this, new ArrayList<>(embedUrls), title,
+                currentSlug, currentSeason, currentEpisode.number, startMs));
     }
 
     private void playNext() {
@@ -575,6 +655,13 @@ public class MainActivity extends AppCompatActivity {
             } else {
                 h.subtitle.setVisibility(View.GONE);
             }
+            long[] prog = Prefs.getProgress(MainActivity.this, slug, season, ep.number);
+            if (prog != null && !seen) {
+                h.resume.setText(getString(R.string.resume_badge, fmt(prog[0]) + " / " + fmt(prog[1])));
+                h.resume.setVisibility(View.VISIBLE);
+            } else {
+                h.resume.setVisibility(View.GONE);
+            }
             h.seen.setOnCheckedChangeListener(null);
             h.seen.setChecked(seen);
             h.seen.setOnCheckedChangeListener((cb, on) -> {
@@ -587,13 +674,14 @@ public class MainActivity extends AppCompatActivity {
         @Override public int getItemCount() { return items.size(); }
 
         class VH extends RecyclerView.ViewHolder {
-            final TextView number, title, subtitle;
+            final TextView number, title, subtitle, resume;
             final CheckBox seen;
             VH(View v) {
                 super(v);
                 number = v.findViewById(R.id.episodeNumber);
                 title = v.findViewById(R.id.episodeTitle);
                 subtitle = v.findViewById(R.id.episodeSubtitle);
+                resume = v.findViewById(R.id.episodeResume);
                 seen = v.findViewById(R.id.episodeSeen);
             }
         }

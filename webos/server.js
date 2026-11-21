@@ -90,6 +90,11 @@ function postRaw(target, body) {
 
 // ---------------------------------------------------------------- http client
 
+function isSiteHost(h) {
+  h = String(h || '').toLowerCase();
+  return h === 'serienstream.to' || /\.serienstream\.to$/.test(h);
+}
+
 function fetchRaw(target, opts) {
   opts = opts || {};
   var left = opts.redirects === undefined ? 5 : opts.redirects;
@@ -97,12 +102,12 @@ function fetchRaw(target, opts) {
     var u = url.parse(target);
     var lib = u.protocol === 'http:' ? http : https;
     var headers = Object.assign({ 'User-Agent': UA, 'Accept': '*/*', 'Accept-Encoding': 'identity' }, opts.headers || {});
-    if (u.hostname && u.hostname.indexOf('serienstream') >= 0 && cookieHeader()) {
+    if (isSiteHost(u.hostname) && cookieHeader()) {
       headers.Cookie = cookieHeader();
     }
     var req = lib.request({ host: u.hostname, port: u.port, path: u.path, method: 'GET', headers: headers }, function (res) {
       var st = res.statusCode;
-      if (u.hostname && u.hostname.indexOf('serienstream') >= 0) parseCookies(res);
+      if (isSiteHost(u.hostname)) parseCookies(res);
       if (st >= 300 && st < 400 && res.headers.location && left > 0) {
         res.resume();
         var next = url.resolve(target, res.headers.location);
@@ -372,7 +377,14 @@ function proxyBase(req) {
   return 'http://' + (req.headers.host || (HOST + ':' + PORT));
 }
 
+var issued = {};
+var issuedOrder = [];
 function proxyUrl(req, target, referer) {
+  if (!issued[target]) {
+    issued[target] = 1;
+    issuedOrder.push(target);
+    if (issuedOrder.length > 5000) delete issued[issuedOrder.shift()];
+  }
   return proxyBase(req) + '/p?u=' + b64url(target) + (referer ? '&r=' + b64url(referer) : '');
 }
 
@@ -388,6 +400,7 @@ function rewritePlaylist(req, text, baseUrl, referer) {
 function handleProxy(req, res, q) {
   if (!q.u) return sendJson(res, 400, { error: 'missing u' });
   var target = unb64url(q.u);
+  if (!issued[target]) return sendJson(res, 403, { error: 'url not issued by this server' });
   var referer = q.r ? unb64url(q.r) : '';
   var hops = 0;
 
@@ -410,14 +423,15 @@ function handleProxy(req, res, q) {
         r.on('end', function () {
           var body = Buffer.concat(chunks).toString('utf8');
           var out = body.indexOf('#EXTM3U') === 0 ? rewritePlaylist(req, body, current, referer) : body;
-          res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-cache' });
+          res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-cache' });
           res.end(out);
         });
         return;
       }
-      var h = { 'Access-Control-Allow-Origin': '*', 'Content-Type': ctype || 'application/octet-stream' };
+      var h = { 'Content-Type': ctype || 'application/octet-stream' };
       ['content-length', 'content-range', 'accept-ranges'].forEach(function (k) { if (r.headers[k]) h[k] = r.headers[k]; });
       res.writeHead(r.statusCode, h);
+      up.setTimeout(0);
       r.pipe(res);
     });
     up.setTimeout(30000, function () { up.abort(); });
@@ -436,9 +450,11 @@ var MIME = {
   '.svg': 'image/svg+xml', '.ico': 'image/x-icon'
 };
 
-function sendJson(res, status, obj) {
+function sendJson(res, status, obj, cors) {
   var body = JSON.stringify(obj);
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-cache' });
+  var h = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' };
+  if (cors) h['Access-Control-Allow-Origin'] = '*'; // only for the launcher's /api/ping probe
+  res.writeHead(status, h);
   res.end(body);
 }
 
@@ -473,7 +489,7 @@ function parseForm(body) {
 
 function api(req, res, pathname, q) {
   var p;
-  if (pathname === '/api/ping') return sendJson(res, 200, { ok: true, loggedIn: loggedIn });
+  if (pathname === '/api/ping') return sendJson(res, 200, { ok: true }, true);
   if (pathname === '/api/status') return sendJson(res, 200, { loggedIn: loggedIn, hasCreds: !!loadCreds() });
   if (pathname === '/api/login' && req.method === 'POST') {
     readBody(req).then(function (body) {
@@ -507,9 +523,23 @@ function api(req, res, pathname, q) {
   });
 }
 
+// Only the local UI may talk to this server: blocks other web pages (CSRF) and DNS rebinding.
+function allowedHost(h) {
+  h = String(h || '').toLowerCase();
+  return h === '127.0.0.1:' + PORT || h === 'localhost:' + PORT || h === '127.0.0.1' || h === 'localhost';
+}
+function requestAllowed(req) {
+  if (!allowedHost(req.headers.host)) return false;
+  var o = req.headers.origin;
+  if (o && o !== 'null' && !allowedHost(String(o).replace(/^https?:\/\//i, ''))) return false;
+  if (o === 'null') return false;
+  return true;
+}
+
 var server = http.createServer(function (req, res) {
   var u = url.parse(req.url, true);
   try {
+    if (u.pathname !== '/api/ping' && !requestAllowed(req)) { res.writeHead(403); return res.end('forbidden'); }
     if (u.pathname.indexOf('/api/') === 0) return api(req, res, u.pathname, u.query);
     if (u.pathname === '/p') return handleProxy(req, res, u.query);
     return serveStatic(res, decodeURIComponent(u.pathname));

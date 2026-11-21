@@ -47,7 +47,18 @@ public class SerienStreamApi {
             .cookieJar(new CookieJar() {
                 @Override
                 public void saveFromResponse(HttpUrl url, List<Cookie> cookies) {
-                    cookieStore.put(url.host(), cookies);
+                    List<Cookie> merged = new java.util.ArrayList<>();
+                    List<Cookie> old = cookieStore.get(url.host());
+                    long now = System.currentTimeMillis();
+                    if (old != null) {
+                        for (Cookie o : old) {
+                            boolean replaced = false;
+                            for (Cookie n : cookies) if (n.name().equals(o.name())) { replaced = true; break; }
+                            if (!replaced && o.expiresAt() > now) merged.add(o);
+                        }
+                    }
+                    for (Cookie n : cookies) if (n.expiresAt() > now) merged.add(n);
+                    cookieStore.put(url.host(), merged);
                 }
                 @Override
                 public List<Cookie> loadForRequest(HttpUrl url) {
@@ -65,10 +76,12 @@ public class SerienStreamApi {
         try (Response resp = client.newCall(getLogin).execute()) {
             String html = resp.body() != null ? resp.body().string() : "";
             Matcher m = Pattern.compile("name=\"csrf-token\"\\s+content=\"([^\"]*)\"").matcher(html);
-            if (!m.find()) {
+            if (m.find()) {
+                csrfToken = m.group(1);
+            } else {
                 m = Pattern.compile("name=\"_token\"\\s+value=\"([^\"]*)\"").matcher(html);
+                csrfToken = m.find() ? m.group(1) : "";
             }
-            csrfToken = m.find() ? m.group(1) : "";
         }
 
         FormBody form = new FormBody.Builder()

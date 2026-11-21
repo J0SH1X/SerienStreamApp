@@ -42,4 +42,14 @@
     <string name="logged_in">Logged in</string>
     <string name="not_logged_in">Not logged in</string>
     <string name="mark_seen">Seen</string>
+    <string name="tab_all">All</string>
+    <string name="tab_recent">Recently watched</string>
+    <string name="tab_favorites">Favorites</string>
+    <string name="empty_recent">Nothing watched yet</string>
+    <string name="empty_favorites">No favorites yet</string>
+    <string name="favorite">Favorite</string>
+    <string name="resume_title">Resume playback?</string>
+    <string name="resume_at">Resume at %1$s</string>
+    <string name="restart">Start over</string>
+    <string name="resume_badge">▶ %1$s</string>
 </resources>

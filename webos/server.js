@@ -1,0 +1,536 @@
+'use strict';
+// SerienStream TV server. Zero dependencies, runs on the TV's Node 8.
+var http = require('http');
+var https = require('https');
+var fs = require('fs');
+var path = require('path');
+var url = require('url');
+
+var PORT = parseInt(process.env.PORT || '8787', 10);
+var HOST = process.env.HOST || '127.0.0.1';
+var BASE = 'https://serienstream.to';
+var UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+var UI_DIR = path.join(__dirname, 'ui');
+var DATA_DIR = path.join(__dirname, 'data');
+var SERIES_TTL = 24 * 3600 * 1000;
+var VOE_PATTERNS = ['@$', '^^', '~@', '%?', '*~', '!!', '#&'];
+
+try { fs.mkdirSync(DATA_DIR); } catch (e) { /* exists or read-only */ }
+
+// ------------------------------------------------------------------- session
+var CREDS_FILE = path.join(DATA_DIR, 'creds.json');
+var cookies = {};
+var loggedIn = false;
+
+function loadCreds() {
+  try { return JSON.parse(fs.readFileSync(CREDS_FILE, 'utf8')); } catch (e) { return null; }
+}
+function saveCreds(email, password) {
+  try { fs.writeFileSync(CREDS_FILE, JSON.stringify({ email: email, password: password })); } catch (e) { /* */ }
+}
+
+function cookieHeader() {
+  var parts = [];
+  Object.keys(cookies).forEach(function (k) { parts.push(k + '=' + cookies[k]); });
+  return parts.join('; ');
+}
+
+function parseCookies(res) {
+  var sc = res.headers['set-cookie'];
+  if (!sc) return;
+  if (!Array.isArray(sc)) sc = [sc];
+  sc.forEach(function (s) {
+    var m = s.match(/^([^=]+)=([^;]*)/);
+    if (m) cookies[m[1].trim()] = m[2].trim();
+  });
+}
+
+function doLogin(email, password) {
+  return fetchRaw(BASE + '/login', { redirects: 0 }).then(function (r) {
+    parseCookies(r);
+    var html = r.body.toString('utf8');
+    var tm = html.match(/name="csrf-token"\s+content="([^"]*)"/);
+    if (!tm) tm = html.match(/name="_token"\s+value="([^"]*)"/);
+    var token = tm ? tm[1] : '';
+    var body = '_token=' + encodeURIComponent(token) + '&email=' + encodeURIComponent(email) + '&password=' + encodeURIComponent(password);
+    return postRaw(BASE + '/login', body);
+  }).then(function (r) {
+    parseCookies(r);
+    if (r.statusCode === 302 && r.headers.location && r.headers.location.indexOf('/account') >= 0) {
+      loggedIn = true;
+      console.log('logged in as ' + email);
+      return true;
+    }
+    loggedIn = false;
+    console.log('login failed (HTTP ' + r.statusCode + ')');
+    return false;
+  });
+}
+
+function postRaw(target, body) {
+  return new Promise(function (resolve, reject) {
+    var u = url.parse(target);
+    var req = https.request({
+      host: u.hostname, port: u.port, path: u.path, method: 'POST',
+      headers: {
+        'User-Agent': UA, 'Content-Type': 'application/x-www-form-urlencoded',
+        'Content-Length': Buffer.byteLength(body), 'Cookie': cookieHeader(),
+        'Referer': BASE + '/login'
+      }
+    }, function (res) {
+      var chunks = [];
+      res.on('data', function (c) { chunks.push(c); });
+      res.on('end', function () { res.body = Buffer.concat(chunks); resolve(res); });
+    });
+    req.setTimeout(15000, function () { req.abort(); reject(new Error('login timeout')); });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+// ---------------------------------------------------------------- http client
+
+function fetchRaw(target, opts) {
+  opts = opts || {};
+  var left = opts.redirects === undefined ? 5 : opts.redirects;
+  return new Promise(function (resolve, reject) {
+    var u = url.parse(target);
+    var lib = u.protocol === 'http:' ? http : https;
+    var headers = Object.assign({ 'User-Agent': UA, 'Accept': '*/*', 'Accept-Encoding': 'identity' }, opts.headers || {});
+    if (u.hostname && u.hostname.indexOf('serienstream') >= 0 && cookieHeader()) {
+      headers.Cookie = cookieHeader();
+    }
+    var req = lib.request({ host: u.hostname, port: u.port, path: u.path, method: 'GET', headers: headers }, function (res) {
+      var st = res.statusCode;
+      if (u.hostname && u.hostname.indexOf('serienstream') >= 0) parseCookies(res);
+      if (st >= 300 && st < 400 && res.headers.location && left > 0) {
+        res.resume();
+        var next = url.resolve(target, res.headers.location);
+        resolve(fetchRaw(next, Object.assign({}, opts, { redirects: left - 1 })));
+        return;
+      }
+      var chunks = [];
+      res.on('data', function (c) { chunks.push(c); });
+      res.on('end', function () { resolve({ status: st, headers: res.headers, body: Buffer.concat(chunks), url: target }); });
+      res.on('error', reject);
+    });
+    req.setTimeout(opts.timeout || 25000, function () { req.abort(); reject(new Error('timeout: ' + target)); });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+function fetchText(target, opts) {
+  return fetchRaw(target, opts).then(function (r) {
+    if (r.status >= 400) throw new Error('HTTP ' + r.status + ' for ' + target);
+    return r.body.toString('utf8');
+  });
+}
+
+// -------------------------------------------------------------------- helpers
+
+function decodeEntities(s) {
+  return String(s)
+    .replace(/&#x([0-9a-f]+);/gi, function (m, h) { return String.fromCharCode(parseInt(h, 16)); })
+    .replace(/&#(\d+);/g, function (m, d) { return String.fromCharCode(parseInt(d, 10)); })
+    .replace(/&nbsp;/g, ' ').replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&bull;/g, '•')
+    .replace(/&ndash;/g, '–').replace(/&mdash;/g, '—').replace(/&hellip;/g, '…')
+    .replace(/&amp;/g, '&');
+}
+
+function stripTags(s) {
+  return decodeEntities(String(s).replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
+}
+
+function sortKey(title) {
+  var t = title.toLowerCase();
+  try { t = t.normalize('NFD').replace(/[̀-ͯ]/g, ''); } catch (e) { /* no ICU */ }
+  return t;
+}
+
+function groupOf(key) {
+  var c = key.charAt(0);
+  return (c >= 'a' && c <= 'z') ? c.toUpperCase() : '#';
+}
+
+function b64url(s) {
+  return Buffer.from(s, 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function unb64url(s) {
+  s = s.replace(/-/g, '+').replace(/_/g, '/');
+  while (s.length % 4) s += '=';
+  return Buffer.from(s, 'base64').toString('utf8');
+}
+
+function parseAttrs(tag) {
+  var attrs = {};
+  var re = /([\w:-]+)="([^"]*)"/g;
+  var m;
+  while ((m = re.exec(tag))) attrs[m[1]] = decodeEntities(m[2]);
+  return attrs;
+}
+
+// ------------------------------------------------------------------ scraping
+
+var seriesCache = null;
+var smallCache = {};
+
+function cached(key, ttl, producer) {
+  var hit = smallCache[key];
+  if (hit && Date.now() - hit.t < ttl) return Promise.resolve(hit.v);
+  return producer().then(function (v) { smallCache[key] = { t: Date.now(), v: v }; return v; });
+}
+
+function loadSeries() {
+  if (seriesCache && Date.now() - seriesCache.t < SERIES_TTL) return Promise.resolve(seriesCache.items);
+  var file = path.join(DATA_DIR, 'series.json');
+  try {
+    var st = fs.statSync(file);
+    if (Date.now() - st.mtime.getTime() < SERIES_TTL) {
+      var items = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (items.length) { seriesCache = { t: Date.now(), items: items }; return Promise.resolve(items); }
+    }
+  } catch (e) { /* no cache yet */ }
+
+  return fetchText(BASE + '/serien', { timeout: 60000 }).then(function (html) {
+    var re = /<li class="series-item"\s+data-search="([^"]*)"\s*>\s*<a href="\/serie\/([^"]+)"[^>]*>([^<]*)<\/a>/g;
+    var out = [];
+    var m;
+    while ((m = re.exec(html))) {
+      var title = decodeEntities(m[3]).trim();
+      if (!title) continue;
+      var key = sortKey(title);
+      out.push([m[2], title, decodeEntities(m[1]).toLowerCase(), groupOf(key), key]);
+    }
+    if (!out.length) throw new Error('series list empty (site layout changed?)');
+    out.sort(function (a, b) {
+      if (a[3] !== b[3]) return a[3] < b[3] ? -1 : 1;
+      return a[4] < b[4] ? -1 : (a[4] > b[4] ? 1 : 0);
+    });
+    var items = out.map(function (r) { return [r[0], r[1], r[2], r[3]]; });
+    seriesCache = { t: Date.now(), items: items };
+    try { fs.writeFileSync(file, JSON.stringify(items)); } catch (e) { /* read-only */ }
+    return items;
+  }).catch(function (err) {
+    try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { throw err; }
+  });
+}
+
+function getSeries(slug) {
+  return cached('s:' + slug, 3600 * 1000, function () {
+    return fetchText(BASE + '/serie/' + encodeURIComponent(slug)).then(function (html) {
+      var h1 = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/);
+      var desc = html.match(/<span class="description-text">([\s\S]*?)<\/span>/);
+      var seasons = [];
+      var re = /data-season-pill="(\d+)"/g;
+      var m;
+      while ((m = re.exec(html))) {
+        var n = parseInt(m[1], 10);
+        if (seasons.indexOf(n) < 0) seasons.push(n);
+      }
+      if (!seasons.length) seasons.push(1);
+      seasons.sort(function (a, b) { return a - b; });
+      return { slug: slug, title: h1 ? stripTags(h1[1]) : slug, description: desc ? stripTags(desc[1]) : '', seasons: seasons };
+    });
+  });
+}
+
+function getEpisodes(slug, season) {
+  return cached('e:' + slug + ':' + season, 1800 * 1000, function () {
+    return fetchText(BASE + '/serie/' + encodeURIComponent(slug) + '/staffel-' + season).then(function (html) {
+      var starts = [];
+      var re = /<tr[^>]*class="episode-row[^"]*"[^>]*>/g;
+      var m;
+      while ((m = re.exec(html))) starts.push(m.index);
+      var eps = [];
+      for (var i = 0; i < starts.length; i++) {
+        var chunk = html.slice(starts[i], i + 1 < starts.length ? starts[i + 1] : starts[i] + 6000);
+        var n = chunk.match(/episode-number-cell"[^>]*>\s*(\d+)/);
+        if (!n) continue;
+        var de = chunk.match(/episode-title-ger"[^>]*title="([^"]*)"/);
+        var en = chunk.match(/episode-title-eng"[^>]*title="([^"]*)"/);
+        eps.push({ n: parseInt(n[1], 10), de: de ? decodeEntities(de[1]).trim() : '', en: en ? decodeEntities(en[1]).trim() : '' });
+      }
+      if (!eps.length) {
+        var seen = {};
+        var re2 = new RegExp('/staffel-' + season + '/episode-(\\d+)', 'g');
+        while ((m = re2.exec(html))) seen[m[1]] = true;
+        Object.keys(seen).map(Number).sort(function (a, b) { return a - b; }).forEach(function (k) { eps.push({ n: k, de: '', en: '' }); });
+      }
+      return eps;
+    });
+  });
+}
+
+function getHosters(slug, season, ep) {
+  return cached('h:' + slug + ':' + season + ':' + ep, 600 * 1000, function () {
+  var target = BASE + '/serie/' + encodeURIComponent(slug) + '/staffel-' + season + '/episode-' + ep;
+  return fetchText(target).then(function (html) {
+    var out = [];
+    var re = /<button[^>]*data-link-id="[^"]*"[^>]*>/g;
+    var m;
+    while ((m = re.exec(html))) {
+      var a = parseAttrs(m[0]);
+      if (a['data-auto-embed'] !== '1' || !a['data-play-url']) continue;
+      out.push({
+        provider: a['data-provider-name'] || '?',
+        lang: a['data-language-label'] || '',
+        langId: parseInt(a['data-language-id'], 10) || 0,
+        play: a['data-play-url']
+      });
+    }
+    return out;
+  });
+  });
+}
+
+// ------------------------------------------------------------ stream resolving
+
+function decodeVoe(blob) {
+  var t = '';
+  for (var i = 0; i < blob.length; i++) {
+    var x = blob.charCodeAt(i);
+    if (x > 64 && x < 91) x = (x - 52) % 26 + 65;
+    else if (x > 96 && x < 123) x = (x - 84) % 26 + 97;
+    t += String.fromCharCode(x);
+  }
+  VOE_PATTERNS.forEach(function (p) { t = t.split(p).join(''); });
+  var s1 = Buffer.from(t, 'base64').toString('utf8');
+  var s2 = '';
+  for (var j = 0; j < s1.length; j++) s2 += String.fromCharCode(s1.charCodeAt(j) - 3);
+  s2 = s2.split('').reverse().join('');
+  return JSON.parse(Buffer.from(s2, 'base64').toString('utf8'));
+}
+
+function extractVoe(embedUrl, hops) {
+  hops = hops === undefined ? 3 : hops;
+  return fetchText(embedUrl, { headers: { Referer: BASE + '/' } }).then(function (html) {
+    var blob = html.match(/<script type="application\/json">\s*\["([\s\S]*?)"\]\s*<\/script>/);
+    if (blob) {
+      var cfg = decodeVoe(blob[1]);
+      var origin = url.parse(embedUrl);
+      var alts = [];
+      (cfg.fallback || []).forEach(function (f) { if (f && f.file) alts.push({ type: f.type || 'mp4', url: f.file }); });
+      if (!cfg.source && !alts.length) throw new Error('VOE: no source in config');
+      return {
+        title: cfg.title || '',
+        candidates: (cfg.source ? [{ type: /\.m3u8/.test(cfg.source) ? 'hls' : 'mp4', url: cfg.source }] : []).concat(alts),
+        referer: origin.protocol + '//' + origin.host + '/'
+      };
+    }
+    var redirect = html.match(/window\.location\.href\s*=\s*'(https?:\/\/[^']+)'/);
+    if (redirect && hops > 0) return extractVoe(redirect[1], hops - 1);
+    throw new Error('VOE: player config not found');
+  });
+}
+
+function extractDood(embedUrl) {
+  embedUrl = embedUrl.replace('/d/', '/e/');
+  var u = url.parse(embedUrl);
+  var origin = u.protocol + '//' + u.host;
+  return fetchText(embedUrl, { headers: { Referer: BASE + '/' } }).then(function (html) {
+    var m = html.match(/\/pass_md5\/[^'"]+/);
+    if (!m) throw new Error('Doodstream: pass_md5 not found');
+    var token = m[0].split('/').pop();
+    return fetchText(origin + m[0], { headers: { Referer: embedUrl } }).then(function (base) {
+      var rnd = '';
+      var chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+      for (var i = 0; i < 10; i++) rnd += chars.charAt(Math.floor(Math.random() * chars.length));
+      var title = html.match(/<title>([^<]*)<\/title>/);
+      return {
+        title: title ? stripTags(title[1]) : '',
+        candidates: [{ type: 'mp4', url: base.trim() + rnd + '?token=' + token + '&expiry=' + Date.now() }],
+        referer: origin + '/'
+      };
+    });
+  });
+}
+
+function resolveStream(playPath) {
+  if (playPath.indexOf('/r?') !== 0) return Promise.reject(new Error('bad play url'));
+  return fetchRaw(BASE + playPath, { redirects: 0, headers: { Referer: BASE + '/' } }).then(function (r) {
+    var loc = r.headers.location;
+    if (!loc) {
+      if (r.status === 200 && r.body.toString('utf8').indexOf('frameBridge') >= 0) {
+        var gate = new Error('hoster gate: the site requires a Turnstile check before streams');
+        gate.gate = true;
+        throw gate;
+      }
+      throw new Error('hoster redirect missing (HTTP ' + r.status + ')');
+    }
+    var host = url.parse(loc).hostname || '';
+    if (/dood|d0o0d|ds2play|doply|dsvplay/.test(host)) return extractDood(loc);
+    return extractVoe(loc);
+  });
+}
+
+// ---------------------------------------------------------------- HLS proxy
+
+function proxyBase(req) {
+  return 'http://' + (req.headers.host || (HOST + ':' + PORT));
+}
+
+function proxyUrl(req, target, referer) {
+  return proxyBase(req) + '/p?u=' + b64url(target) + (referer ? '&r=' + b64url(referer) : '');
+}
+
+function rewritePlaylist(req, text, baseUrl, referer) {
+  function wrap(u) { return proxyUrl(req, url.resolve(baseUrl, u), referer); }
+  return text.split(/\r?\n/).map(function (line) {
+    if (!line.trim()) return line;
+    if (line.charAt(0) === '#') return line.replace(/URI="([^"]+)"/g, function (m, u) { return 'URI="' + wrap(u) + '"'; });
+    return wrap(line.trim());
+  }).join('\n');
+}
+
+function handleProxy(req, res, q) {
+  if (!q.u) return sendJson(res, 400, { error: 'missing u' });
+  var target = unb64url(q.u);
+  var referer = q.r ? unb64url(q.r) : '';
+  var hops = 0;
+
+  function go(current) {
+    var u = url.parse(current);
+    var lib = u.protocol === 'http:' ? http : https;
+    var headers = { 'User-Agent': UA, 'Accept': '*/*', 'Accept-Encoding': 'identity' };
+    if (referer) { headers.Referer = referer; headers.Origin = referer.replace(/\/$/, ''); }
+    if (req.headers.range) headers.Range = req.headers.range;
+    var up = lib.request({ host: u.hostname, port: u.port, path: u.path, method: 'GET', headers: headers }, function (r) {
+      if (r.statusCode >= 300 && r.statusCode < 400 && r.headers.location && hops++ < 5) {
+        r.resume();
+        return go(url.resolve(current, r.headers.location));
+      }
+      var ctype = String(r.headers['content-type'] || '');
+      var isPlaylist = /mpegurl/i.test(ctype) || /\.m3u8(\?|$)/.test(current);
+      if (isPlaylist && r.statusCode < 300) {
+        var chunks = [];
+        r.on('data', function (c) { chunks.push(c); });
+        r.on('end', function () {
+          var body = Buffer.concat(chunks).toString('utf8');
+          var out = body.indexOf('#EXTM3U') === 0 ? rewritePlaylist(req, body, current, referer) : body;
+          res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-cache' });
+          res.end(out);
+        });
+        return;
+      }
+      var h = { 'Access-Control-Allow-Origin': '*', 'Content-Type': ctype || 'application/octet-stream' };
+      ['content-length', 'content-range', 'accept-ranges'].forEach(function (k) { if (r.headers[k]) h[k] = r.headers[k]; });
+      res.writeHead(r.statusCode, h);
+      r.pipe(res);
+    });
+    up.setTimeout(30000, function () { up.abort(); });
+    up.on('error', function (e) { if (!res.headersSent) sendJson(res, 502, { error: e.message }); else res.end(); });
+    req.on('close', function () { up.abort(); });
+    up.end();
+  }
+  go(target);
+}
+
+// ------------------------------------------------------------------- routing
+
+var MIME = {
+  '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.png': 'image/png',
+  '.svg': 'image/svg+xml', '.ico': 'image/x-icon'
+};
+
+function sendJson(res, status, obj) {
+  var body = JSON.stringify(obj);
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-cache' });
+  res.end(body);
+}
+
+function serveStatic(res, pathname) {
+  if (pathname === '/favicon.ico') { res.writeHead(204); return res.end(); }
+  if (pathname === '/') pathname = '/index.html';
+  var file = path.normalize(path.join(UI_DIR, pathname));
+  if (file.indexOf(UI_DIR) !== 0) { res.writeHead(403); return res.end(); }
+  fs.readFile(file, function (err, data) {
+    if (err) { res.writeHead(404); return res.end('not found'); }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    res.end(data);
+  });
+}
+
+function readBody(req) {
+  return new Promise(function (resolve) {
+    var chunks = [];
+    req.on('data', function (c) { chunks.push(c); });
+    req.on('end', function () { resolve(Buffer.concat(chunks).toString('utf8')); });
+  });
+}
+
+function parseForm(body) {
+  var o = {};
+  body.split('&').forEach(function (p) {
+    var kv = p.split('=');
+    o[decodeURIComponent(kv[0])] = decodeURIComponent(kv[1] || '');
+  });
+  return o;
+}
+
+function api(req, res, pathname, q) {
+  var p;
+  if (pathname === '/api/ping') return sendJson(res, 200, { ok: true, loggedIn: loggedIn });
+  if (pathname === '/api/status') return sendJson(res, 200, { loggedIn: loggedIn, hasCreds: !!loadCreds() });
+  if (pathname === '/api/login' && req.method === 'POST') {
+    readBody(req).then(function (body) {
+      var f = JSON.parse(body);
+      saveCreds(f.email, f.password);
+      return doLogin(f.email, f.password);
+    }).then(function (ok) {
+      sendJson(res, ok ? 200 : 401, { loggedIn: ok });
+    }).catch(function (err) {
+      sendJson(res, 500, { error: err.message });
+    });
+    return;
+  }
+  if (pathname === '/api/series') p = loadSeries().then(function (items) { return { items: items }; });
+  else if (pathname === '/api/serie') p = getSeries(q.slug);
+  else if (pathname === '/api/episodes') p = getEpisodes(q.slug, parseInt(q.season, 10));
+  else if (pathname === '/api/hosters') p = getHosters(q.slug, parseInt(q.season, 10), parseInt(q.ep, 10));
+  else if (pathname === '/api/stream') {
+    p = resolveStream(q.play || '').then(function (s) {
+      var list = [];
+      s.candidates.forEach(function (c) {
+        list.push({ type: c.type, url: c.url, proxy: proxyUrl(req, c.url, s.referer) });
+      });
+      return { title: s.title, candidates: list };
+    });
+  } else return sendJson(res, 404, { error: 'unknown endpoint' });
+
+  p.then(function (data) { sendJson(res, 200, data); }).catch(function (err) {
+    console.log('[' + pathname + '] ' + err.message);
+    sendJson(res, err.gate ? 503 : 502, { error: err.message, gate: !!err.gate });
+  });
+}
+
+var server = http.createServer(function (req, res) {
+  var u = url.parse(req.url, true);
+  try {
+    if (u.pathname.indexOf('/api/') === 0) return api(req, res, u.pathname, u.query);
+    if (u.pathname === '/p') return handleProxy(req, res, u.query);
+    return serveStatic(res, decodeURIComponent(u.pathname));
+  } catch (e) {
+    console.log('error: ' + e.stack);
+    if (!res.headersSent) sendJson(res, 500, { error: e.message });
+  }
+});
+
+server.on('error', function (e) {
+  if (e.code === 'EADDRINUSE') { console.log('already running on port ' + PORT); process.exit(0); }
+  console.log('server error: ' + e.message);
+  process.exit(1);
+});
+
+process.on('uncaughtException', function (e) { console.log('uncaught: ' + e.stack); });
+
+server.listen(PORT, HOST, function () {
+  console.log('SerienStream server on http://' + HOST + ':' + PORT);
+  var creds = loadCreds();
+  if (creds && creds.email && creds.password) {
+    doLogin(creds.email, creds.password).catch(function (e) { console.log('auto-login failed: ' + e.message); });
+  }
+});

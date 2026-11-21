@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SerienStream</string>
+    <string name="search">Suchen</string>
+    <string name="search_hint">Serie suchen…</string>
+    <string name="settings">Einstellungen</string>
+    <string name="series_count">%1$d Serien</string>
+    <string name="no_results">Keine Serien gefunden</string>
+    <string name="season_n">Staffel %1$d</string>
+    <string name="season_specials">Specials</string>
+    <string name="episode_short">E%1$d</string>
+    <string name="episode_fallback">Episode %1$d</string>
+    <string name="choose_hoster">Hoster wählen:</string>
+    <string name="error_fmt">Fehler: %1$s</string>
+    <string name="language">Sprache</string>
+    <string name="language_summary">Gilt für die App, Episodentitel und die bevorzugte Tonspur.</string>
+    <string name="lang_german">Deutsch</string>
+    <string name="lang_english">English</string>
+    <string name="dub_german">Deutsch</string>
+    <string name="dub_english">Englisch</string>
+    <string name="back">Zurück</string>
+    <string name="player_no_url">Keine URL</string>
+    <string name="player_extracting">Stream wird extrahiert…</string>
+    <string name="player_starting">Starte Wiedergabe…</string>
+    <string name="player_error_fmt">Wiedergabefehler: %1$s</string>
+    <string name="player_timeout">Timeout: Kein Stream gefunden</string>
+    <string name="player_external">Extern abspielen…</string>
+    <string name="binge_mode">Binge-Modus</string>
+    <string name="binge_end">Keine weiteren Episoden</string>
+    <string name="no_hosters_lang">Keine Hoster (%1$s) für diese Episode gefunden.</string>
+    <string name="setting_player">Player</string>
+    <string name="setting_player_summary">Wie Videos abgespielt werden. Der Binge-Modus spielt nur mit dem internen Player automatisch weiter.</string>
+    <string name="player_opt_internal">Interner Player (ExoPlayer)</string>
+    <string name="player_opt_external">Externer Player (Öffnen mit…-Dialog)</string>
+    <string name="account">Konto</string>
+    <string name="account_summary">Anmelden, um die Captcha-Prüfung zu umgehen.</string>
+    <string name="email_hint">E-Mail</string>
+    <string name="password_hint">Passwort</string>
+    <string name="login">Anmelden</string>
+    <string name="login_success">Erfolgreich angemeldet!</string>
+    <string name="login_failed">Anmeldung fehlgeschlagen</string>
+    <string name="logged_in">Angemeldet</string>
+    <string name="not_logged_in">Nicht angemeldet</string>
+    <string name="mark_seen">Gesehen</string>
+</resources>

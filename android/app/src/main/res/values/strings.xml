@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SerienStream</string>
+    <string name="search">Search</string>
+    <string name="search_hint">Search series…</string>
+    <string name="settings">Settings</string>
+    <string name="series_count">%1$d series</string>
+    <string name="no_results">No series found</string>
+    <string name="season_n">Season %1$d</string>
+    <string name="season_specials">Specials</string>
+    <string name="episode_short">E%1$d</string>
+    <string name="episode_fallback">Episode %1$d</string>
+    <string name="choose_hoster">Choose a hoster:</string>
+    <string name="error_fmt">Error: %1$s</string>
+    <string name="language">Language</string>
+    <string name="language_summary">Applies to the app, episode titles and preferred audio language.</string>
+    <string name="lang_german">Deutsch</string>
+    <string name="lang_english">English</string>
+    <string name="dub_german">German</string>
+    <string name="dub_english">English</string>
+    <string name="back">Back</string>
+    <string name="player_no_url">No URL</string>
+    <string name="player_extracting">Extracting stream…</string>
+    <string name="player_starting">Starting playback…</string>
+    <string name="player_error_fmt">Playback error: %1$s</string>
+    <string name="player_timeout">Timeout: no stream found</string>
+    <string name="player_external">Play with…</string>
+    <string name="binge_mode">Binge mode</string>
+    <string name="binge_end">No more episodes</string>
+    <string name="no_hosters_lang">No %1$s hosters found for this episode.</string>
+    <string name="setting_player">Player</string>
+    <string name="setting_player_summary">How videos are played. Binge mode auto-continues with the internal player only.</string>
+    <string name="player_opt_internal">Internal player (ExoPlayer)</string>
+    <string name="player_opt_external">External player (Open with… dialog)</string>
+    <string name="account">Account</string>
+    <string name="account_summary">Log in to bypass the captcha gate.</string>
+    <string name="email_hint">Email</string>
+    <string name="password_hint">Password</string>
+    <string name="login">Log in</string>
+    <string name="login_success">Login successful!</string>
+    <string name="login_failed">Login failed</string>
+    <string name="logged_in">Logged in</string>
+    <string name="not_logged_in">Not logged in</string>
+    <string name="mark_seen">Seen</string>
+</resources>

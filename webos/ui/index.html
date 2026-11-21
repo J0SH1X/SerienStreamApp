@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <title>SerienStream</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header id="hdr">
+    <div id="brand"><span class="logo">&#9654;</span><span class="name">SerienStream</span><span id="count"></span></div>
+    <div id="hdr-right">
+      <span id="badge" class="badge hidden" data-i18n="binge_badge"></span>
+      <input id="q" type="text" autocomplete="off" spellcheck="false" data-i18n-ph="search_hint">
+      <button id="btn-settings" class="hbtn" data-i18n="settings"></button>
+    </div>
+  </header>
+
+  <main>
+    <section id="s-list" class="screen">
+      <div id="letter-col"><div id="big-letter">#</div><div id="pos"></div></div>
+      <div id="list-wrap">
+        <div id="list"></div>
+        <div id="list-empty" class="hidden"></div>
+      </div>
+    </section>
+
+    <section id="s-series" class="screen hidden">
+      <h1 id="v-title"></h1>
+      <p id="v-desc"></p>
+      <div id="v-tabs"></div>
+      <div id="v-eps"></div>
+    </section>
+
+    <section id="s-hosters" class="screen hidden">
+      <h1 id="h-title"></h1>
+      <p id="h-sub" data-i18n="choose_hoster"></p>
+      <div id="h-list"></div>
+      <p id="h-empty" class="hidden"></p>
+    </section>
+
+    <section id="s-settings" class="screen hidden">
+      <h1 data-i18n="settings"></h1>
+      <div id="set-list"></div>
+    </section>
+
+    <section id="s-player" class="screen hidden">
+      <video id="video" playsinline preload="auto"></video>
+      <div id="loading"><div class="ring"></div><div id="loading-text"></div></div>
+      <div id="osd" class="hidden">
+        <div id="osd-title"></div>
+        <div id="osd-bar"><div id="osd-fill"></div></div>
+        <div id="osd-time"></div>
+      </div>
+      <div id="gate" class="hidden">
+        <div id="gate-hint">
+          <span data-i18n="gate_hint"></span>
+        </div>
+        <iframe id="gate-frame" src="about:blank" allowfullscreen></iframe>
+      </div>
+    </section>
+  </main>
+
+  <footer id="hint"></footer>
+  <div id="toast" class="hidden"></div>
+  <div id="spinner" class="hidden"><div class="ring"></div></div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

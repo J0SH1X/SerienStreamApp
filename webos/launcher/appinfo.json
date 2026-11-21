@@ -1,0 +1,12 @@
+{
+  "id": "com.serienstream.tv",
+  "version": "1.0.0",
+  "vendor": "serienstream",
+  "type": "web",
+  "main": "index.html",
+  "title": "SerienStream",
+  "icon": "icon.png",
+  "largeIcon": "largeIcon.png",
+  "bgColor": "#121212",
+  "iconColor": "#FF6B35"
+}

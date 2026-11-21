@@ -1,0 +1,206 @@
+package com.serienstream.app;
+
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ActivityInfo;
+import android.net.Uri;
+import android.os.Bundle;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.hls.HlsMediaSource;
+import androidx.media3.exoplayer.source.MediaSource;
+import androidx.media3.exoplayer.source.ProgressiveMediaSource;
+import androidx.media3.ui.PlayerView;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
+
+@androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
+public class PlayerActivity extends AppCompatActivity {
+
+    public static final String EXTRA_ENDED = "ended";
+    private static final String EXTRA_EMBED_URLS = "embed_urls";
+    private static final String EXTRA_TITLE = "title";
+    private static final String UA = "Mozilla/5.0 (Linux; Android 14; SM-S926B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
+    private static final String REFERER = "https://arianathankspecial.com/";
+
+    private ExoPlayer player;
+    private PlayerView playerView;
+    private LinearLayout loadingOverlay;
+    private TextView loadingText;
+    private StreamExtractor extractor;
+
+    private ArrayList<String> embedUrls;
+    private String title;
+    private int attempt = 0;
+    private boolean external;
+
+    public static Intent newIntent(Context ctx, ArrayList<String> embedUrls, String title) {
+        Intent i = new Intent(ctx, PlayerActivity.class);
+        i.putStringArrayListExtra(EXTRA_EMBED_URLS, embedUrls);
+        i.putExtra(EXTRA_TITLE, title);
+        return i;
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        controller.hide(WindowInsetsCompat.Type.systemBars());
+        controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+
+        setContentView(R.layout.activity_player);
+
+        playerView = findViewById(R.id.playerView);
+        loadingOverlay = findViewById(R.id.loadingOverlay);
+        loadingText = findViewById(R.id.loadingText);
+
+        embedUrls = getIntent().getStringArrayListExtra(EXTRA_EMBED_URLS);
+        title = getIntent().getStringExtra(EXTRA_TITLE);
+        external = Prefs.isExternalPlayer(this);
+
+        if (embedUrls == null || embedUrls.isEmpty()) {
+            Toast.makeText(this, R.string.player_no_url, Toast.LENGTH_SHORT).show();
+            finish();
+            return;
+        }
+
+        startAttempt();
+    }
+
+    private void startAttempt() {
+        loadingOverlay.setVisibility(View.VISIBLE);
+        loadingText.setText(R.string.player_extracting);
+        if (extractor != null) extractor.destroy();
+        extractor = new StreamExtractor(this);
+        extractor.extract(embedUrls.get(attempt), new StreamExtractor.Callback() {
+            @Override
+            public void onStreamFound(String url) {
+                if (external) {
+                    offerExternal(url);
+                } else {
+                    loadingText.setText(R.string.player_starting);
+                    initPlayer(url);
+                }
+            }
+
+            @Override
+            public void onError(String message) {
+                failAttempt(message);
+            }
+        });
+    }
+
+    private void failAttempt(String message) {
+        attempt++;
+        if (attempt < embedUrls.size()) {
+            startAttempt();
+        } else {
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+            finish();
+        }
+    }
+
+    private void initPlayer(String streamUrl) {
+        if (player != null) player.release();
+        player = new ExoPlayer.Builder(this).build();
+        playerView.setPlayer(player);
+
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Referer", REFERER);
+        headers.put("Origin", "https://arianathankspecial.com");
+
+        DefaultHttpDataSource.Factory dataSourceFactory = new DefaultHttpDataSource.Factory()
+                .setDefaultRequestProperties(headers)
+                .setUserAgent(UA)
+                .setConnectTimeoutMs(15000)
+                .setReadTimeoutMs(15000);
+
+        MediaSource mediaSource;
+        if (streamUrl.contains(".m3u8")) {
+            mediaSource = new HlsMediaSource.Factory(dataSourceFactory)
+                    .createMediaSource(MediaItem.fromUri(Uri.parse(streamUrl)));
+        } else {
+            mediaSource = new ProgressiveMediaSource.Factory(dataSourceFactory)
+                    .createMediaSource(MediaItem.fromUri(Uri.parse(streamUrl)));
+        }
+
+        player.setMediaSource(mediaSource);
+        player.prepare();
+        player.setPlayWhenReady(true);
+
+        player.addListener(new Player.Listener() {
+            @Override
+            public void onPlaybackStateChanged(int state) {
+                if (state == Player.STATE_READY) {
+                    loadingOverlay.setVisibility(View.GONE);
+                    setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                } else if (state == Player.STATE_ENDED) {
+                    setResult(RESULT_OK, new Intent().putExtra(EXTRA_ENDED, true));
+                    finish();
+                }
+            }
+
+            @Override
+            public void onPlayerError(PlaybackException error) {
+                if (player != null) {
+                    player.release();
+                    player = null;
+                }
+                failAttempt(getString(R.string.player_error_fmt, error.getMessage()));
+            }
+        });
+    }
+
+    private void offerExternal(String streamUrl) {
+        Intent intent = new Intent(Intent.ACTION_VIEW);
+        intent.setDataAndType(Uri.parse(streamUrl), "video/*");
+        intent.putExtra("title", title);
+        intent.putExtra("headers", new String[]{"Referer", REFERER, "User-Agent", UA});
+        try {
+            startActivity(Intent.createChooser(intent, getString(R.string.player_external)));
+        } catch (Exception e) {
+            Toast.makeText(this, getString(R.string.player_error_fmt, e.getMessage()), Toast.LENGTH_LONG).show();
+        }
+        finish();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (player != null) player.pause();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (player != null) player.play();
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        if (extractor != null) extractor.destroy();
+        if (player != null) {
+            player.release();
+            player = null;
+        }
+    }
+}

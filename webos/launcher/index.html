@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>SerienStream</title>
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; background: #121212; color: #fff; font-family: sans-serif; }
+  #box { position: absolute; top: 40%; left: 0; right: 0; text-align: center; }
+  h1 { font-size: 64px; margin: 0 0 24px 0; }
+  h1 span { color: #ff6b35; }
+  p { font-size: 28px; color: #999; margin: 0; }
+</style>
+</head>
+<body>
+<div id="box"><h1><span>&#9654;</span> SerienStream</h1><p id="m">Starte&hellip;</p></div>
+<script>
+  var URL_ = 'http://127.0.0.1:8787/';
+  var tries = 0;
+  function startServer() {
+    // best effort: ask the Homebrew Channel service to (re)start the server
+    try {
+      var b = new PalmServiceBridge();
+      b.call('luna://org.webosbrew.hbchannel.service/exec',
+        JSON.stringify({ command: 'sh /media/developer/apps/usr/palm/applications/com.serienstream.tv/server/autostart.sh' }));
+    } catch (e) { /* not available */ }
+  }
+  function probe() {
+    fetch(URL_ + 'api/ping').then(function (r) { return r.json(); }).then(function () {
+      location.replace(URL_);
+    }).catch(function () {
+      tries++;
+      document.getElementById('m').textContent = 'Server startet… (' + tries + ')';
+      if (tries === 2) startServer();
+      setTimeout(probe, 1500);
+    });
+  }
+  probe();
+</script>
+</body>
+</html>

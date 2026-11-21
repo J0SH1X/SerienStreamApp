@@ -582,6 +582,7 @@
   }
   function openSettings() { T.sel = 0; T.login = false; checkAccount(); renderSettings(); go('settings'); }
   function settingsKey(e) {
+    if (T.login) return false; // login form: keys belong to the inputs, never to the hidden settings rows
     var c = e.keyCode;
     var rows = settingRows();
     if (c === KEY.DOWN) T.sel = clamp(T.sel + 1, 0, rows.length - 1);
@@ -678,6 +679,7 @@
     P.hosters = hosters;
     P.marked = false;
     P.active = true;
+    P.started = false;
     $('osd-title').textContent = V.title + ' — S' + V.season + ' E' + ep.n + ' — ' + epTitle(ep);
     $('osd').classList.add('hidden');
     if (cur() !== 'player') go('player');
@@ -688,6 +690,7 @@
     var ep = V.eps[epIdx];
     P.tok++;
     var tok = P.tok;
+    P.started = false;
     P.resume = resumeAt || 0;
     P.lastSave = 0;
     P.ctx = { slug: V.slug, season: V.season, epIdx: epIdx, n: ep.n };
@@ -747,12 +750,13 @@
   video.addEventListener('playing', function () {
     if (!P.active) return;
     P.started = true;
+    P.resume = 0;
     clearTimeout(P.timer);
     hideLoading();
     showOsd();
   });
   video.addEventListener('loadedmetadata', function () {
-    if (P.resume > 0) { video.currentTime = P.resume; P.resume = 0; }
+    if (P.resume > 0) video.currentTime = P.resume; // kept until 'playing' so a failover candidate seeks too
   });
   video.addEventListener('waiting', function () { if (P.active && P.started) showLoading(''); });
   video.addEventListener('canplay', function () { if (P.active && P.started) hideLoading(); });
@@ -877,17 +881,11 @@
   }
 
   var backHandled = false, lastBackAt = 0;
+  function backDone(e) { backHandled = true; lastBackAt = Date.now(); e.preventDefault(); e.stopPropagation(); }
   // webOS can act on the Back key at keyup / via history, so swallow those too while we handled it
   window.addEventListener('keyup', function (e) {
     if (isBack(e.keyCode) && backHandled) { e.preventDefault(); e.stopPropagation(); backHandled = false; }
   }, true);
-  window.__keylog = [];
-  ['keydown', 'keyup'].forEach(function (tp) {
-    window.addEventListener(tp, function (e) {
-      window.__keylog.push(tp + ':' + e.keyCode + ':' + (e.defaultPrevented ? 'P' : '-'));
-      if (window.__keylog.length > 40) window.__keylog.shift();
-    }, false);
-  });
   try {
     history.pushState({ a: 1 }, '');
     window.addEventListener('popstate', function () {
@@ -903,18 +901,18 @@
 
     if (D.open) {
       e.preventDefault(); e.stopPropagation();
-      if (isBack(c)) closeDlg(null); else dlgKey(c);
+      if (isBack(c)) { closeDlg(null); lastBackAt = Date.now(); backHandled = true; } else dlgKey(c);
       return;
     }
 
     if (document.activeElement === q) {
-      if (isBack(c)) { q.blur(); L.zone = 'top'; listRender(); e.preventDefault(); e.stopPropagation(); return; }
+      if (isBack(c)) { q.blur(); L.zone = 'top'; listRender(); backDone(e); return; }
       if (c === KEY.DOWN || c === KEY.ENTER) { q.blur(); L.zone = 'list'; listRender(); e.preventDefault(); return; }
       return;
     }
 
     if (document.activeElement && document.activeElement.tagName === 'INPUT' && document.activeElement !== q) {
-      if (isBack(c)) { document.activeElement.blur(); e.preventDefault(); e.stopPropagation(); return; }
+      if (isBack(c)) { document.activeElement.blur(); backDone(e); return; }
       if (c === KEY.ENTER) {
         var next = document.activeElement.parentElement.nextElementSibling;
         if (next) { var ni = next.querySelector('input'); if (ni) { ni.focus(); e.preventDefault(); return; } }
@@ -925,8 +923,7 @@
 
     var s = cur();
     if (isBack(c) || c === KEY.BKSP) {
-      backHandled = goBack();
-      if (backHandled) { lastBackAt = Date.now(); e.preventDefault(); e.stopPropagation(); }
+      if (goBack()) backDone(e);
       return;
     }
 
@@ -986,7 +983,7 @@
   });
   $('set-list').addEventListener('click', function (e) {
     var i = indexOf(e.target, '.hrow');
-    if (i < 0) return;
+    if (T.login || !(i >= 0)) return;
     T.sel = i;
     settingRows()[i].toggle();
     if (!T.login) renderSettings();

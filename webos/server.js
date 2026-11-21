@@ -377,14 +377,14 @@ function proxyBase(req) {
   return 'http://' + (req.headers.host || (HOST + ':' + PORT));
 }
 
-var issued = {};
-var issuedOrder = [];
+var issued = new Map(); // LRU: insertion order = recency
+function touchIssued(target) {
+  issued.delete(target);
+  issued.set(target, 1);
+  if (issued.size > 20000) issued.delete(issued.keys().next().value);
+}
 function proxyUrl(req, target, referer) {
-  if (!issued[target]) {
-    issued[target] = 1;
-    issuedOrder.push(target);
-    if (issuedOrder.length > 5000) delete issued[issuedOrder.shift()];
-  }
+  touchIssued(target);
   return proxyBase(req) + '/p?u=' + b64url(target) + (referer ? '&r=' + b64url(referer) : '');
 }
 
@@ -400,7 +400,8 @@ function rewritePlaylist(req, text, baseUrl, referer) {
 function handleProxy(req, res, q) {
   if (!q.u) return sendJson(res, 400, { error: 'missing u' });
   var target = unb64url(q.u);
-  if (!issued[target]) return sendJson(res, 403, { error: 'url not issued by this server' });
+  if (!issued.has(target)) return sendJson(res, 403, { error: 'url not issued by this server' });
+  touchIssued(target);
   var referer = q.r ? unb64url(q.r) : '';
   var hops = 0;
 
@@ -410,7 +411,9 @@ function handleProxy(req, res, q) {
     var headers = { 'User-Agent': UA, 'Accept': '*/*', 'Accept-Encoding': 'identity' };
     if (referer) { headers.Referer = referer; headers.Origin = referer.replace(/\/$/, ''); }
     if (req.headers.range) headers.Range = req.headers.range;
+    var headersIn = false;
     var up = lib.request({ host: u.hostname, port: u.port, path: u.path, method: 'GET', headers: headers }, function (r) {
+      headersIn = true;
       if (r.statusCode >= 300 && r.statusCode < 400 && r.headers.location && hops++ < 5) {
         r.resume();
         return go(url.resolve(current, r.headers.location));
@@ -431,10 +434,12 @@ function handleProxy(req, res, q) {
       var h = { 'Content-Type': ctype || 'application/octet-stream' };
       ['content-length', 'content-range', 'accept-ranges'].forEach(function (k) { if (r.headers[k]) h[k] = r.headers[k]; });
       res.writeHead(r.statusCode, h);
-      up.setTimeout(0);
+      // stall guard: abort when upstream goes silent, but not while we are paused (viewer paused playback)
+      var onIdle = function () { if (r.isPaused()) up.setTimeout(30000, onIdle); else up.abort(); };
+      up.setTimeout(30000, onIdle);
       r.pipe(res);
     });
-    up.setTimeout(30000, function () { up.abort(); });
+    up.setTimeout(30000, function () { if (!headersIn) up.abort(); });
     up.on('error', function (e) { if (!res.headersSent) sendJson(res, 502, { error: e.message }); else res.end(); });
     req.on('close', function () { up.abort(); });
     up.end();
@@ -526,7 +531,9 @@ function api(req, res, pathname, q) {
 // Only the local UI may talk to this server: blocks other web pages (CSRF) and DNS rebinding.
 function allowedHost(h) {
   h = String(h || '').toLowerCase();
-  return h === '127.0.0.1:' + PORT || h === 'localhost:' + PORT || h === '127.0.0.1' || h === 'localhost';
+  var own = String(HOST).toLowerCase();
+  return h === '127.0.0.1:' + PORT || h === 'localhost:' + PORT || h === '127.0.0.1' || h === 'localhost' ||
+    h === own + ':' + PORT || h === own;
 }
 function requestAllowed(req) {
   if (!allowedHost(req.headers.host)) return false;

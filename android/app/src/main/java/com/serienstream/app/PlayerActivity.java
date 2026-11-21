@@ -207,6 +207,8 @@ public class PlayerActivity extends AppCompatActivity {
             @Override
             public void onPlayerError(PlaybackException error) {
                 if (player != null) {
+                    long pos = player.getCurrentPosition();
+                    if (pos > 0) startMs = pos; // fail over without losing the resume point
                     player.release();
                     player = null;
                 }
@@ -266,10 +268,14 @@ public class PlayerActivity extends AppCompatActivity {
     protected void onStop() {
         super.onStop();
         saveProgress();
-        // in PiP and stopped => user dismissed the PiP window
+        // in PiP and stopped while the screen is on => user dismissed the PiP window
+        // (a screen lock also stops the activity, but must not end playback)
         if (Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode()) {
-            finish();
-            return;
+            android.os.PowerManager pm = (android.os.PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null && pm.isInteractive()) {
+                finish();
+                return;
+            }
         }
         if (player != null) {
             wantPlay = player.getPlayWhenReady();

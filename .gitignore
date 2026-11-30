@@ -2,3 +2,4 @@ webos/dist
 android/app/build
 android/.gradle
 toDo.md
+backend/dist

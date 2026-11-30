@@ -1,0 +1,18 @@
+#!/sbin/openrc-run
+description="SerienStream watch-state sync"
+
+supervisor=supervise-daemon
+command=/usr/local/bin/serienstream-sync
+command_args="-addr :8080 -data /var/lib/serienstream-sync"
+command_user=sssync:sssync
+output_log=/var/log/serienstream-sync.log
+error_log=/var/log/serienstream-sync.log
+
+depend() {
+	need net
+}
+
+start_pre() {
+	checkpath -d -m 0750 -o sssync:sssync /var/lib/serienstream-sync
+	checkpath -f -m 0640 -o sssync:sssync /var/log/serienstream-sync.log
+}

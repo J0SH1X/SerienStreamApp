@@ -870,7 +870,7 @@
     tryHoster(startIdx, P.tok);
   }
 
-  function startEpisode(epIdx, resumeAt) {
+  function startEpisode(epIdx, resumeAt, pre) {
     var ep = V.eps[epIdx];
     P.tok++;
     var tok = P.tok;
@@ -884,6 +884,14 @@
     $('osd').classList.add('hidden');
     if (cur() !== 'player') go('player');
     showLoading(t('extracting'));
+    P.pre = null;
+    if (pre) { // binge: resolved while the previous episode was playing
+      P.hosters = pre.hosters;
+      P.marked = false;
+      P.hi = 0;
+      if (pre.stream) { P.preUsed = true; useStream(pre.stream, tok); } else tryHoster(0, tok);
+      return;
+    }
     api('/api/hosters?slug=' + encodeURIComponent(V.slug) + '&season=' + V.season + '&ep=' + ep.n).then(function (list) {
       if (tok !== P.tok) return;
       var hs = filterLang(list);
@@ -904,16 +912,11 @@
     P.hi = i;
     var h = P.hosters[i];
     showLoading(t('extracting') + ' (' + h.provider + ')');
-    var streamUrl = h.fpUrl ? '/api/fp/stream?url=' + encodeURIComponent(h.fpUrl) : '/api/stream?play=' + encodeURIComponent(h.play);
+    var streamUrl = hosterPath(h);
+    P.preUsed = false;
     api(streamUrl).then(function (s) {
       if (tok !== P.tok) return;
-      var cands = [];
-      s.candidates.forEach(function (c) {
-        if (c.type === 'hls') { cands.push(c.url); cands.push(c.proxy); } else { cands.push(c.proxy); }
-      });
-      P.cands = cands;
-      P.ci = 0;
-      tryCand(tok);
+      useStream(s, tok);
     }).catch(function (err) {
       if (tok !== P.tok) return;
       if (err && err.gate) { showGate(); return; }
@@ -921,10 +924,28 @@
     });
   }
 
+  function useStream(s, tok) {
+    var cands = [];
+    s.candidates.forEach(function (c) {
+      if (c.type === 'hls') { cands.push(c.url); cands.push(c.proxy); } else { cands.push(c.proxy); }
+    });
+    P.cands = cands;
+    P.ci = 0;
+    tryCand(tok);
+  }
+
+  function hosterPath(h) {
+    return h.fpUrl ? '/api/fp/stream?url=' + encodeURIComponent(h.fpUrl) : '/api/stream?play=' + encodeURIComponent(h.play);
+  }
+
   function tryCand(tok) {
     if (tok !== P.tok) return;
     clearTimeout(P.timer);
-    if (P.ci >= P.cands.length) { tryHoster(P.hi + 1, tok); return; }
+    if (P.ci >= P.cands.length) {
+      // a pre-resolved link may have expired: resolve the same hoster again before moving on
+      if (P.preUsed) tryHoster(P.hi, tok); else tryHoster(P.hi + 1, tok);
+      return;
+    }
     P.started = false;
     video.src = P.cands[P.ci];
     video.load();
@@ -961,6 +982,7 @@
     if (!P.marked && video.duration > 60 && video.currentTime / video.duration >= 0.8) {
       P.marked = true;
       markWatched();
+      if (settings.binge) preloadNext();
     }
   });
   video.addEventListener('error', function () {
@@ -987,8 +1009,48 @@
     if (ep) setSeen(c.slug, c.season, ep.n, true);
   }
 
+  /** Where binge goes after ctx: {season, epIdx, eps (null = V.eps)} or null at the end of the series. */
+  function nextOf(c) {
+    if (c.season === V.season && c.epIdx + 1 < V.eps.length) return Promise.resolve({ season: c.season, epIdx: c.epIdx + 1, eps: null });
+    var si = V.seasons.indexOf(c.season);
+    if (si < 0 || si + 1 >= V.seasons.length) return Promise.resolve(null);
+    var ns = V.seasons[si + 1];
+    return api('/api/episodes?slug=' + encodeURIComponent(c.slug) + '&season=' + ns).then(function (eps) {
+      return eps.length ? { season: ns, epIdx: 0, eps: eps } : null;
+    });
+  }
+
+  /** Binge, at 80%: resolve the next episode's hosters and stream so it starts right away. */
+  function preloadNext() {
+    var c = P.ctx, tok = P.tok;
+    if (!c || c.movie) return;
+    nextOf(c).then(function (nx) {
+      if (!nx || tok !== P.tok) return;
+      var ep = (nx.eps || V.eps)[nx.epIdx];
+      return api('/api/hosters?slug=' + encodeURIComponent(c.slug) + '&season=' + nx.season + '&ep=' + ep.n).then(function (list) {
+        var hs = filterLang(list);
+        if (!hs.length || tok !== P.tok) return;
+        var pre = { from: c, next: nx, hosters: hs, stream: null };
+        P.pre = pre;
+        return api(hosterPath(hs[0])).then(function (st) { pre.stream = st; });
+      });
+    }).catch(function () { /* playNext falls back to the normal path */ });
+  }
+
   function playNext() {
     var c = P.ctx;
+    var pre = P.pre;
+    P.pre = null;
+    if (pre && pre.from === c) {
+      var nx = pre.next;
+      if (nx.eps) {
+        V.season = nx.season; V.tabSel = V.seasons.indexOf(nx.season); V.eps = nx.eps;
+        renderTabs();
+      }
+      V.epSel = nx.epIdx;
+      startEpisode(nx.epIdx, 0, pre);
+      return;
+    }
     var next = c.epIdx + 1;
     if (c.season === V.season && next < V.eps.length) { V.epSel = next; startEpisode(next); return; }
     var si = V.seasons.indexOf(c.season);

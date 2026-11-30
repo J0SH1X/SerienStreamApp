@@ -23,7 +23,7 @@ func post(t *testing.T, h http.Handler, profile, body string) (int, State) {
 }
 
 func TestNewestChangeWinsAcrossDevices(t *testing.T) {
-	h := routes(&Store{dir: t.TempDir()})
+	h := routes(&Store{dir: t.TempDir()}, nil)
 
 	post(t, h, "anna", `{"seen":{"flash|1|1":{"t":100,"on":true}}}`)
 	// an older "not seen" from a second device must not undo it
@@ -39,7 +39,7 @@ func TestNewestChangeWinsAcrossDevices(t *testing.T) {
 }
 
 func TestProfilesAreSeparate(t *testing.T) {
-	h := routes(&Store{dir: t.TempDir()})
+	h := routes(&Store{dir: t.TempDir()}, nil)
 	post(t, h, "anna", `{"favorite":{"flash":{"t":1,"on":true,"title":"The Flash"}}}`)
 	_, state := post(t, h, "ben", `{}`)
 	if len(state["favorite"]) != 0 {
@@ -48,7 +48,7 @@ func TestProfilesAreSeparate(t *testing.T) {
 }
 
 func TestRejectsBadInput(t *testing.T) {
-	h := routes(&Store{dir: t.TempDir()})
+	h := routes(&Store{dir: t.TempDir()}, nil)
 	for _, c := range []struct{ profile, body string }{
 		{"..%2Fetc", `{}`}, {"UPPER", `{}`}, {"ok", `not json`},
 	} {

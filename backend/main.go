@@ -174,8 +174,32 @@ func (s *Store) Profiles() ([]string, error) {
 	return names, err
 }
 
-func routes(store *Store) http.Handler {
+func routes(store *Store, releases *Releases) http.Handler {
 	mux := http.NewServeMux()
+
+	// The newest app version for "android" or "webos", from the GitHub releases.
+	mux.HandleFunc("GET /api/update/{platform}", func(w http.ResponseWriter, r *http.Request) {
+		if releases == nil {
+			http.Error(w, "updates are off", http.StatusNotFound)
+			return
+		}
+		platform := r.PathValue("platform")
+		if _, ok := platformAsset[platform]; !ok {
+			http.Error(w, "platform must be android or webos", http.StatusBadRequest)
+			return
+		}
+		update, err := releases.Latest(platform)
+		if errors.Is(err, errNoAsset) {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		if err != nil {
+			log.Printf("update check: %v", err)
+			http.Error(w, "release list not available", http.StatusBadGateway)
+			return
+		}
+		reply(w, update)
+	})
 
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, map[string]bool{"ok": true})
@@ -228,14 +252,24 @@ func fail(w http.ResponseWriter, err error) {
 func main() {
 	addr := flag.String("addr", ":8080", "listen address")
 	dir := flag.String("data", "data", "directory for the profile files")
+	repo := flag.String("repo", "J0SH1X/SerienStreamApp", "GitHub repo whose releases are the app updates (empty: off)")
 	flag.Parse()
+
+	var releases *Releases
+	if *repo != "" {
+		releases = &Releases{
+			API:    "https://api.github.com/repos/" + *repo,
+			Client: &http.Client{Timeout: 10 * time.Second},
+			MaxAge: 10 * time.Minute,
+		}
+	}
 
 	if err := os.MkdirAll(*dir, 0o750); err != nil {
 		log.Fatal(err)
 	}
 	server := &http.Server{
 		Addr:         *addr,
-		Handler:      routes(&Store{dir: *dir}),
+		Handler:      routes(&Store{dir: *dir}, releases),
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 15 * time.Second,
 	}

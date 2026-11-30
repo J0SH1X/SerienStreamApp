@@ -22,6 +22,18 @@ import java.util.concurrent.Executors;
 
 public class SettingsActivity extends AppCompatActivity {
 
+    private TextInputEditText syncUrlInput, syncProfileInput;
+
+    private void saveSync() {
+        Prefs.setSync(this, String.valueOf(syncUrlInput.getText()), String.valueOf(syncProfileInput.getText()));
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        saveSync();
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -59,6 +71,22 @@ public class SettingsActivity extends AppCompatActivity {
         if (Prefs.hasCredentials(this)) {
             emailInput.setText(Prefs.email(this));
         }
+
+        syncUrlInput = findViewById(R.id.syncUrlInput);
+        syncProfileInput = findViewById(R.id.syncProfileInput);
+        syncUrlInput.setText(Prefs.syncUrl(this));
+        syncProfileInput.setText(Prefs.syncProfile(this));
+        MaterialButton syncButton = findViewById(R.id.syncButton);
+        syncButton.setOnClickListener(v -> {
+            saveSync();
+            syncProfileInput.setText(Prefs.syncProfile(this)); // show the cleaned-up name
+            if (Prefs.syncUrl(this).isEmpty()) {
+                Toast.makeText(this, R.string.sync_off, Toast.LENGTH_SHORT).show();
+                return;
+            }
+            Sync.run(ok -> Toast.makeText(this, ok ? R.string.sync_ok : R.string.sync_unavailable,
+                    Toast.LENGTH_LONG).show());
+        });
 
         loginButton.setOnClickListener(v -> {
             String email = emailInput.getText() != null ? emailInput.getText().toString().trim() : "";

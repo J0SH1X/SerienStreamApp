@@ -19,6 +19,7 @@ public class App extends Application {
     public void onCreate() {
         super.onCreate();
         instance = this;
+        if (Tv.is(this)) HomeRowJob.schedule(this);
         AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(Prefs.lang(this)));
 
         if (Prefs.hasCredentials(this)) {

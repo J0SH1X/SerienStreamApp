@@ -52,4 +52,13 @@
     <string name="resume_at">Resume at %1$s</string>
     <string name="restart">Start over</string>
     <string name="resume_badge">▶ %1$s</string>
+    <string name="tv_seen_hint">Hold OK on an episode to mark it as seen</string>
+    <string name="sync">Sync</string>
+    <string name="sync_summary">Devices with the same profile name share seen episodes, resume positions, recently watched and favorites. No login. Leave the address empty to turn sync off.</string>
+    <string name="sync_profile_hint">Profile name (a-z, 0-9)</string>
+    <string name="sync_url_hint">Sync server address</string>
+    <string name="sync_button">Sync now</string>
+    <string name="sync_ok">Synced</string>
+    <string name="sync_off">Sync is off</string>
+    <string name="sync_unavailable">Sync server not reachable, continuing offline</string>
 </resources>

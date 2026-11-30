@@ -52,4 +52,13 @@
     <string name="resume_at">Fortsetzen bei %1$s</string>
     <string name="restart">Von vorne</string>
     <string name="resume_badge">▶ %1$s</string>
+    <string name="tv_seen_hint">OK gedrückt halten, um eine Folge als gesehen zu markieren</string>
+    <string name="sync">Synchronisierung</string>
+    <string name="sync_summary">Geräte mit demselben Profilnamen teilen gesehene Folgen, Wiedergabepositionen, zuletzt Gesehenes und Favoriten. Ohne Anmeldung. Leere Adresse schaltet die Synchronisierung aus.</string>
+    <string name="sync_profile_hint">Profilname (a-z, 0-9)</string>
+    <string name="sync_url_hint">Adresse des Sync-Servers</string>
+    <string name="sync_button">Jetzt synchronisieren</string>
+    <string name="sync_ok">Synchronisiert</string>
+    <string name="sync_off">Synchronisierung ist aus</string>
+    <string name="sync_unavailable">Sync-Server nicht erreichbar, läuft offline weiter</string>
 </resources>

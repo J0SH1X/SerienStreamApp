@@ -11,6 +11,7 @@ import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.net.Uri;
 import android.os.Bundle;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.LinearLayout;
@@ -54,6 +55,12 @@ public class PlayerActivity extends AppCompatActivity {
     private LinearLayout loadingOverlay;
     private TextView loadingText;
     private StreamExtractor extractor;
+    private StreamExtractor nextExtractor; // binge: extracts the next episode's stream ahead of time
+    private boolean preloadAsked;
+    private boolean usedCachedStream;
+    private ArrayList<String> nextUrls; // binge: the preloaded next episode
+    private int nextSeason, nextEpisode;
+    private String nextTitle;
 
     private ArrayList<String> embedUrls;
     private String title;
@@ -64,9 +71,16 @@ public class PlayerActivity extends AppCompatActivity {
     private long startMs;
     private boolean ended;
     private boolean wantPlay = true;
+    private boolean seeking; // TV: keep left/right seeking while the controls it opened are visible
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private int saves;
     private final Runnable saver = new Runnable() {
-        @Override public void run() { saveProgress(); handler.postDelayed(this, 5000); }
+        @Override public void run() {
+            saveProgress();
+            maybePreloadNext();
+            if (++saves % 12 == 0) Sync.request(); // once a minute while playing
+            handler.postDelayed(this, 5000);
+        }
     };
 
     public static Intent newIntent(Context ctx, ArrayList<String> embedUrls, String title,
@@ -111,13 +125,125 @@ public class PlayerActivity extends AppCompatActivity {
             return;
         }
 
+        gestureHint = findViewById(R.id.gestureHint);
+        if (!Tv.is(this)) setupGestures();
+
         startAttempt();
+    }
+
+    // ==================== touch gestures (phone/tablet only) ====================
+
+    private static final long DOUBLE_TAP_SEEK_MS = 10_000;
+    private TextView gestureHint;
+    private final Runnable hideHint = () -> gestureHint.setVisibility(View.GONE);
+    private int swipeMode; // 0 none, 1 brightness (left half), 2 volume (right half), -1 ignored
+    private float swipeLevel; // 0..1 while swiping
+    private long tapSeekTotal; // accumulated by quick repeated double taps
+    private int tapSeekDir;
+    private long lastTapSeekAt;
+
+    private void showHint(String text) {
+        gestureHint.setText(text);
+        gestureHint.setVisibility(View.VISIBLE);
+        handler.removeCallbacks(hideHint);
+        handler.postDelayed(hideHint, 800);
+    }
+
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private void setupGestures() {
+        android.media.AudioManager audio = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+        android.view.GestureDetector detector = new android.view.GestureDetector(this,
+                new android.view.GestureDetector.SimpleOnGestureListener() {
+            @Override public boolean onDown(android.view.MotionEvent e) {
+                swipeMode = 0;
+                return true;
+            }
+
+            @Override public boolean onSingleTapConfirmed(android.view.MotionEvent e) {
+                if (playerView.isControllerFullyVisible()) playerView.hideController();
+                else playerView.showController();
+                return true;
+            }
+
+            @Override public boolean onDoubleTap(android.view.MotionEvent e) {
+                if (player == null) return false;
+                int dir = e.getX() < playerView.getWidth() / 2f ? -1 : 1;
+                long now = android.os.SystemClock.uptimeMillis();
+                if (dir != tapSeekDir || now - lastTapSeekAt > 1500) tapSeekTotal = 0;
+                tapSeekDir = dir;
+                lastTapSeekAt = now;
+                tapSeekTotal += DOUBLE_TAP_SEEK_MS;
+                long dur = player.getDuration();
+                long target = Math.max(0, player.getCurrentPosition() + dir * DOUBLE_TAP_SEEK_MS);
+                if (dur > 0) target = Math.min(target, dur - 1000);
+                player.seekTo(target);
+                showHint((dir < 0 ? "⏪ −" : "⏩ +") + tapSeekTotal / 1000 + " s");
+                return true;
+            }
+
+            @Override public boolean onScroll(android.view.MotionEvent e1, android.view.MotionEvent e2, float dx, float dy) {
+                if (e1 == null) return false;
+                int w = playerView.getWidth(), h = playerView.getHeight();
+                if (swipeMode == 0) {
+                    boolean landscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+                    boolean vertical = Math.abs(e2.getY() - e1.getY()) > Math.abs(e2.getX() - e1.getX());
+                    // keep clear of the system gesture edges
+                    boolean edge = e1.getY() < h * 0.08f || e1.getY() > h * 0.92f;
+                    if (!landscape || !vertical || edge || isInPip()) { swipeMode = -1; return false; }
+                    swipeMode = e1.getX() < w / 2f ? 1 : 2;
+                    if (swipeMode == 1) swipeLevel = currentBrightness();
+                    else swipeLevel = audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
+                            / (float) audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);
+                    playerView.hideController();
+                }
+                if (swipeMode < 0) return false;
+                swipeLevel = Math.max(0f, Math.min(1f, swipeLevel + dy / (h * 0.8f)));
+                if (swipeMode == 1) {
+                    WindowManager.LayoutParams lp = getWindow().getAttributes();
+                    lp.screenBrightness = Math.max(0.01f, swipeLevel);
+                    getWindow().setAttributes(lp);
+                    showHint("☀ " + Math.round(swipeLevel * 100) + " %");
+                } else {
+                    int max = audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);
+                    int vol = Math.round(swipeLevel * max);
+                    if (vol != audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC))
+                        audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, vol, 0);
+                    showHint("🔊 " + Math.round(vol * 100f / max) + " %");
+                }
+                return true;
+            }
+        });
+        playerView.setOnTouchListener((v, e) -> detector.onTouchEvent(e));
+    }
+
+    private boolean isInPip() {
+        return Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode();
+    }
+
+    private float currentBrightness() {
+        float b = getWindow().getAttributes().screenBrightness;
+        if (b >= 0) return b;
+        try { // following the system setting: start from it
+            return android.provider.Settings.System.getInt(getContentResolver(),
+                    android.provider.Settings.System.SCREEN_BRIGHTNESS) / 255f;
+        } catch (Exception e) {
+            return 0.5f;
+        }
     }
 
     private void startAttempt() {
         loadingOverlay.setVisibility(View.VISIBLE);
         loadingText.setText(R.string.player_extracting);
         if (extractor != null) extractor.destroy();
+        String[] cached = external ? null : Binge.takeStream(embedUrls.get(attempt));
+        if (cached != null) { // extracted while the previous episode was playing
+            usedCachedStream = true;
+            referer = cached[1];
+            loadingText.setText(R.string.player_starting);
+            initPlayer(cached[0]);
+            return;
+        }
+        usedCachedStream = false;
         extractor = new StreamExtractor(this);
         extractor.extract(embedUrls.get(attempt), new StreamExtractor.Callback() {
             @Override
@@ -150,6 +276,11 @@ public class PlayerActivity extends AppCompatActivity {
     }
 
     private void failAttempt(String message) {
+        if (usedCachedStream) { // the pre-extracted link may have expired: extract it fresh
+            usedCachedStream = false;
+            startAttempt();
+            return;
+        }
         attempt++;
         if (attempt < embedUrls.size()) {
             startAttempt();
@@ -199,6 +330,10 @@ public class PlayerActivity extends AppCompatActivity {
                 } else if (state == Player.STATE_ENDED) {
                     ended = true;
                     if (slug != null) Prefs.clearProgress(PlayerActivity.this, slug, season, episode);
+                    if (nextUrls != null && Binge.preloader != null && Prefs.binge(PlayerActivity.this)) {
+                        handler.post(PlayerActivity.this::continueWithNext);
+                        return;
+                    }
                     setResult(RESULT_OK, new Intent().putExtra(EXTRA_ENDED, true));
                     finish();
                 }
@@ -217,6 +352,34 @@ public class PlayerActivity extends AppCompatActivity {
         });
     }
 
+    /** Binge: stay in the player and go straight on to the preloaded episode. */
+    private void continueWithNext() {
+        if (isFinishing() || isDestroyed() || nextUrls == null) return;
+        // checked again here: MainActivity may have gone away since the episode ended
+        Binge.Preloader preloader = Binge.preloader;
+        if (preloader == null) {
+            setResult(RESULT_OK, new Intent().putExtra(EXTRA_ENDED, true));
+            finish();
+            return;
+        }
+        preloader.advance();
+        embedUrls = nextUrls;
+        season = nextSeason;
+        episode = nextEpisode;
+        title = nextTitle;
+        nextUrls = null;
+        long[] prog = Prefs.getProgress(this, slug, season, episode);
+        startMs = prog == null ? 0 : prog[0];
+        attempt = 0;
+        ended = false;
+        preloadAsked = false;
+        if (player != null) {
+            player.release();
+            player = null;
+        }
+        startAttempt();
+    }
+
     private void offerExternal(String streamUrl) {
         Intent intent = new Intent(Intent.ACTION_VIEW);
         intent.setDataAndType(Uri.parse(streamUrl), "video/*");
@@ -230,6 +393,31 @@ public class PlayerActivity extends AppCompatActivity {
         finish();
     }
 
+    /** Binge: at 80% resolve the next episode and extract its stream in the background. */
+    private void maybePreloadNext() {
+        if (preloadAsked || player == null || external || Binge.preloader == null) return;
+        long pos = player.getCurrentPosition(), dur = player.getDuration();
+        if (dur <= 0 || pos < dur * 0.8 || !Prefs.binge(this)) return;
+        preloadAsked = true;
+        Binge.preloader.preload((urls, s, ep, t) -> {
+            if (isFinishing() || isDestroyed()) return;
+            nextUrls = new ArrayList<>(urls);
+            nextSeason = s;
+            nextEpisode = ep;
+            nextTitle = t;
+            String embed = urls.get(0);
+            if (nextExtractor != null) nextExtractor.destroy();
+            StreamExtractor ex = new StreamExtractor(this);
+            nextExtractor = ex;
+            ex.extract(embed, new StreamExtractor.Callback() {
+                @Override public void onStreamFound(String url) {
+                    Binge.putStream(embed, url, refererFor(ex.getPageUrl(), embed));
+                }
+                @Override public void onError(String message) {}
+            });
+        });
+    }
+
     private void saveProgress() {
         if (player == null || slug == null || ended) return;
         long pos = player.getCurrentPosition(), dur = player.getDuration();
@@ -238,8 +426,42 @@ public class PlayerActivity extends AppCompatActivity {
         else Prefs.setProgress(this, slug, season, episode, pos, dur);
     }
 
+    /** TV remote: while the controls are hidden, left/right seek and OK pauses directly. */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        if (!Tv.is(this) || player == null) return super.dispatchKeyEvent(e);
+        int key = e.getKeyCode();
+        boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+        boolean visible = playerView.isControllerFullyVisible();
+        boolean direct = !visible || seeking;
+        if (key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN) seeking = false;
+        if (key == KeyEvent.KEYCODE_BACK && visible) {
+            if (!down) playerView.hideController();
+            return true;
+        }
+        boolean rew = key == KeyEvent.KEYCODE_MEDIA_REWIND || (direct && key == KeyEvent.KEYCODE_DPAD_LEFT);
+        boolean ffwd = key == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD || (direct && key == KeyEvent.KEYCODE_DPAD_RIGHT);
+        boolean toggle = key == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || (direct
+                && (key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER));
+        boolean play = key == KeyEvent.KEYCODE_MEDIA_PLAY, pause = key == KeyEvent.KEYCODE_MEDIA_PAUSE;
+        if (!(rew || ffwd || toggle || play || pause)) return super.dispatchKeyEvent(e);
+        if (down) {
+            seeking = rew || ffwd;
+            if (rew) player.seekBack();
+            else if (ffwd) player.seekForward();
+            else if (e.getRepeatCount() == 0) {
+                if (play || (toggle && !player.getPlayWhenReady())) player.play();
+                else player.pause();
+            }
+            playerView.showController();
+            View playPause = playerView.findViewById(androidx.media3.ui.R.id.exo_play_pause);
+            if (playPause != null) playPause.requestFocus();
+        }
+        return true;
+    }
+
     private void enterPip() {
-        if (player == null || Build.VERSION.SDK_INT < 26) return;
+        if (player == null || Build.VERSION.SDK_INT < 26 || Tv.is(this)) return;
         try {
             enterPictureInPictureMode(new PictureInPictureParams.Builder()
                     .setAspectRatio(new Rational(16, 9)).build());
@@ -268,6 +490,8 @@ public class PlayerActivity extends AppCompatActivity {
     protected void onStop() {
         super.onStop();
         saveProgress();
+        Sync.request();
+        HomeRow.update(this);
         // in PiP and stopped while the screen is on => user dismissed the PiP window
         // (a screen lock also stops the activity, but must not end playback)
         if (Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode()) {
@@ -295,6 +519,7 @@ public class PlayerActivity extends AppCompatActivity {
         handler.removeCallbacks(saver);
         saveProgress();
         if (extractor != null) extractor.destroy();
+        if (nextExtractor != null) nextExtractor.destroy();
         if (player != null) {
             player.release();
             player = null;

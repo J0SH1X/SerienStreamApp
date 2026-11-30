@@ -8,6 +8,8 @@
     android:clickable="true"
     android:ellipsize="end"
     android:focusable="true"
+    android:foreground="@drawable/focus_ring"
+    android:nextFocusRight="@id/alphabetBar"
     android:maxLines="2"
     android:minHeight="48dp"
     android:gravity="center_vertical"

@@ -1,6 +1,7 @@
 package com.serienstream.app;
 
 import org.jsoup.Jsoup;
+import org.jsoup.parser.Parser;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 import org.jsoup.select.Elements;
@@ -34,7 +35,6 @@ public class SerienStreamApi {
 
     private static final String BASE = "https://serienstream.to";
     private static final String UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
-    private static final long CACHE_MAX_AGE_MS = 24L * 60 * 60 * 1000;
 
     private final java.util.concurrent.ConcurrentHashMap<String, List<Cookie>> cookieStore = new java.util.concurrent.ConcurrentHashMap<>();
     private volatile boolean loggedIn = false;
@@ -100,14 +100,108 @@ public class SerienStreamApi {
     }
 
     private Document fetch(String url) throws IOException {
+        return Jsoup.parse(fetchString(url), url);
+    }
+
+    private String fetchString(String url) throws IOException {
         Request req = new Request.Builder().url(url).header("User-Agent", UA).build();
         try (Response resp = client.newCall(req).execute()) {
-            String body = resp.body() != null ? resp.body().string() : "";
-            return Jsoup.parse(body, url);
+            return resp.body() != null ? resp.body().string() : "";
         }
     }
 
+    // One <li class="series-item" data-search="..."><a href="/serie/slug">Title</a></li> per series.
+    private static final java.util.regex.Pattern SERIES_CLASS = java.util.regex.Pattern.compile(
+            "\\bclass=\"[^\"]*\\bseries-item\\b", java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern DATA_SEARCH = java.util.regex.Pattern.compile(
+            "\\bdata-search=\"([^\"]*)\"", java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern SERIES_A = java.util.regex.Pattern.compile(
+            "<a\\b[^>]*\\bhref=\"/serie/([^\"]+)\"[^>]*>(.*?)</a>",
+            java.util.regex.Pattern.DOTALL | java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern TAG = java.util.regex.Pattern.compile("<[^>]*>");
+    // whitespace, plus the invisible characters (zero-width space, soft hyphen) Jsoup's text() drops
+    private static final java.util.regex.Pattern SPACES = java.util.regex.Pattern.compile("[\\s\\u00A0]+");
+    private static final java.util.regex.Pattern INVISIBLE = java.util.regex.Pattern.compile("[\\u200B\\u00AD]");
+
+    /**
+     * The A-Z page, unsorted. It is ~2.5 MB with 11k series: a full Jsoup parse of it takes a
+     * minute on an older phone (and a regex over the whole page still ~15 s), so the simple,
+     * regular list markup is scanned with indexOf, and
+     * Jsoup is only used if that finds nothing (the site changed its markup).
+     */
+    /**
+     * HTML entities as the list uses them (&amp;amp; &amp;#039; &amp;quot; ...), decoded by hand: Jsoup's
+     * unescapeEntities sets up a fresh 32 KB reader per call, far too slow for 22k short strings.
+     * Anything unusual still goes to Jsoup.
+     */
+    static String unescape(String in, boolean attribute) {
+        int amp = in.indexOf('&');
+        if (amp < 0) return in;
+        StringBuilder out = new StringBuilder(in.length());
+        out.append(in, 0, amp);
+        for (int i = amp; i < in.length(); i++) {
+            char ch = in.charAt(i);
+            if (ch != '&') { out.append(ch); continue; }
+            int semi = in.indexOf(';', i);
+            String name = semi > i && semi - i <= 10 ? in.substring(i + 1, semi) : null;
+            String rep = name == null ? null : name.equals("amp") ? "&" : name.equals("quot") ? "\""
+                    : name.equals("lt") ? "<" : name.equals("gt") ? ">" : name.equals("apos") ? "'"
+                    : name.equals("nbsp") ? "\u00A0" : null;
+            if (rep == null && name != null && name.startsWith("#")) {
+                try {
+                    int cp = name.length() > 1 && (name.charAt(1) == 'x' || name.charAt(1) == 'X')
+                            ? Integer.parseInt(name.substring(2), 16) : Integer.parseInt(name.substring(1));
+                    rep = new String(Character.toChars(cp));
+                } catch (RuntimeException ignored) {}
+            }
+            if (rep == null) return Parser.unescapeEntities(in, attribute); // rare: let Jsoup do all of it
+            out.append(rep);
+            i = semi;
+        }
+        return out.toString();
+    }
+
+    static List<SeriesItem> parseSeriesList(String html) {
+        List<SeriesItem> list = new ArrayList<>();
+        // a plain scan for the <li> tags; regexes only run on each item's few hundred characters
+        int i = 0;
+        while ((i = html.indexOf("<li", i)) >= 0) {
+            int gt = html.indexOf('>', i);
+            if (gt < 0) break;
+            char after = i + 3 < html.length() ? html.charAt(i + 3) : '>';
+            String open = html.substring(i, gt + 1);
+            i = gt + 1;
+            if (!(after == '>' || Character.isWhitespace(after)) || !open.contains("series-item")
+                    || !SERIES_CLASS.matcher(open).find()) continue; // not <link>, <list...>, or another <li>
+            int end = html.indexOf("</li>", gt);
+            if (end < 0) break;
+            String inner = html.substring(gt + 1, end);
+            i = end + 5;
+            java.util.regex.Matcher a = SERIES_A.matcher(inner);
+            if (!a.find()) continue;
+            String slug = a.group(1);
+            String text = unescape(TAG.matcher(a.group(2)).replaceAll(""), false);
+            String title = SPACES.matcher(INVISIBLE.matcher(text).replaceAll("")).replaceAll(" ").trim();
+            java.util.regex.Matcher ds = DATA_SEARCH.matcher(open);
+            String search = ds.find() ? unescape(ds.group(1), true) : "";
+            if (title.isEmpty() || slug.isEmpty()) continue;
+            list.add(new SeriesItem(title, slug, search.toLowerCase()));
+        }
+        if (!list.isEmpty()) return list;
+        Document doc = Jsoup.parse(html, BASE + "/serien");
+        for (Element li2 : doc.select("li.series-item")) {
+            Element a = li2.selectFirst("a[href^=/serie/]");
+            if (a == null) continue;
+            String slug = a.attr("href").replace("/serie/", "");
+            String title = a.text().trim();
+            if (title.isEmpty() || slug.isEmpty()) continue;
+            list.add(new SeriesItem(title, slug, li2.attr("data-search").toLowerCase()));
+        }
+        return list;
+    }
+
     public static class SeriesItem {
+        private static final java.util.regex.Pattern MARKS = java.util.regex.Pattern.compile("\\p{M}");
         public final String title;
         public final String slug;
         public final String search;
@@ -118,14 +212,28 @@ public class SerienStreamApi {
             this.title = title;
             this.slug = slug;
             this.search = search;
-            this.sortKey = Normalizer.normalize(title, Normalizer.Form.NFD)
-                    .replaceAll("\\p{M}", "").toLowerCase();
+            this.sortKey = MARKS.matcher(Normalizer.normalize(title, Normalizer.Form.NFD))
+                    .replaceAll("").toLowerCase();
             char c = sortKey.isEmpty() ? '#' : sortKey.charAt(0);
             this.group = (c >= 'a' && c <= 'z') ? Character.toUpperCase(c) : '#';
+        }
+
+        // search keys, made on the first search rather than for all 11k series at startup
+        private String compactTitle, compactSearch;
+
+        String compactTitle() {
+            if (compactTitle == null) compactTitle = Search.compact(title);
+            return compactTitle;
+        }
+
+        String compactSearch() {
+            if (compactSearch == null) compactSearch = Search.compact(search);
+            return compactSearch;
         }
     }
 
     public static class SeasonInfo {
+        public String backdrop = ""; // wide artwork, absolute URL
         public String title;
         public String description;
         public List<Integer> seasons = new ArrayList<>();
@@ -157,33 +265,33 @@ public class SerienStreamApi {
 
     // ---------- full series list (A-Z), cached on disk ----------
 
-    public List<SeriesItem> getAllSeries(File cacheFile) throws IOException {
-        if (cacheFile.exists() && System.currentTimeMillis() - cacheFile.lastModified() < CACHE_MAX_AGE_MS) {
-            List<SeriesItem> cached = readCache(cacheFile);
-            if (!cached.isEmpty()) return cached;
+    /** Slugs as the site makes them: letters, digits, '-', '_', '.', and %-escapes (e.g. "25%20Years%20of%20You"). */
+    public static boolean isValidSlug(String slug) {
+        return slug != null && slug.matches("[A-Za-z0-9_.%-]+") && !slug.contains("..");
+    }
+
+    /** The list saved by the last successful fetch; empty when there is none. Does no network I/O. */
+    public List<SeriesItem> getCachedSeries(File cacheFile) {
+        return cacheFile.exists() ? readCache(cacheFile) : new ArrayList<>();
+    }
+
+    /** Fetches the list from the site and saves it for {@link #getCachedSeries}. */
+    public List<SeriesItem> fetchAllSeries(File cacheFile) throws IOException {
+        List<SeriesItem> list = parseSeriesList(fetchString(BASE + "/serien"));
+        if (list.isEmpty()) throw new IOException("empty series list");
+        sort(list);
+        writeCache(cacheFile, list);
+        return list;
+    }
+
+    /** Same series, titles and search text in the same order. */
+    public static boolean sameSeries(List<SeriesItem> a, List<SeriesItem> b) {
+        if (a.size() != b.size()) return false;
+        for (int i = 0; i < a.size(); i++) {
+            SeriesItem x = a.get(i), y = b.get(i);
+            if (!x.slug.equals(y.slug) || !x.title.equals(y.title) || !x.search.equals(y.search)) return false;
         }
-        try {
-            Document doc = fetch(BASE + "/serien");
-            List<SeriesItem> list = new ArrayList<>();
-            for (Element li : doc.select("li.series-item")) {
-                Element a = li.selectFirst("a[href^=/serie/]");
-                if (a == null) continue;
-                String slug = a.attr("href").replace("/serie/", "");
-                String title = a.text().trim();
-                if (title.isEmpty() || slug.isEmpty()) continue;
-                list.add(new SeriesItem(title, slug, li.attr("data-search").toLowerCase()));
-            }
-            if (list.isEmpty()) throw new IOException("empty series list");
-            sort(list);
-            writeCache(cacheFile, list);
-            return list;
-        } catch (IOException e) {
-            if (cacheFile.exists()) {
-                List<SeriesItem> stale = readCache(cacheFile);
-                if (!stale.isEmpty()) return stale;
-            }
-            throw e;
-        }
+        return true;
     }
 
     private static void sort(List<SeriesItem> list) {
@@ -207,11 +315,17 @@ public class SerienStreamApi {
     }
 
     private static void writeCache(File f, List<SeriesItem> list) {
-        try (Writer w = new OutputStreamWriter(new FileOutputStream(f), StandardCharsets.UTF_8)) {
+        // via a temp file: the cache is shown before any network call, so it must never be half written
+        File tmp = new File(f.getPath() + ".tmp");
+        try (Writer w = new OutputStreamWriter(new FileOutputStream(tmp), StandardCharsets.UTF_8)) {
             for (SeriesItem s : list) {
                 w.write(s.slug + "\t" + s.title.replace('\t', ' ') + "\t" + s.search.replace('\t', ' ') + "\n");
             }
-        } catch (IOException ignored) {}
+        } catch (IOException e) {
+            tmp.delete();
+            return;
+        }
+        if (!tmp.renameTo(f)) tmp.delete();
     }
 
     // ---------- series / seasons / episodes ----------
@@ -225,6 +339,9 @@ public class SerienStreamApi {
 
         Element descEl = doc.selectFirst(".seri_des, [itemprop=description], .series-description, .description-text");
         if (descEl != null) info.description = descEl.text();
+
+        Element art = doc.selectFirst("[data-src*=/backdrop/desktop/" + "]");
+        if (art != null) info.backdrop = BASE + art.attr("data-src");
 
         for (Element el : doc.select("a[data-season-pill]")) {
             try {

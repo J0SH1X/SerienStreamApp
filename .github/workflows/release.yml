@@ -43,7 +43,7 @@ jobs:
 
       - name: Build APK
         working-directory: android
-        run: ./gradlew --no-daemon assembleDebug -PappVersion="$VERSION" -PappVersionCode="$VERSION_CODE"
+        run: ./gradlew --no-daemon assembleRelease -PappVersion="$VERSION" -PappVersionCode="$VERSION_CODE"
 
       - name: Build IPK
         run: webos/build-ipk.sh "$VERSION" webos/dist
@@ -51,7 +51,7 @@ jobs:
       - name: Collect assets
         run: |
           mkdir out
-          cp android/app/build/outputs/apk/debug/app-debug.apk "out/SerienStream-$VERSION.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "out/SerienStream-$VERSION.apk"
           cp webos/dist/*.ipk out/
 
       - name: Publish release

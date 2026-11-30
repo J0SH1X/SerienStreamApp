@@ -27,6 +27,9 @@ android {
     buildTypes {
         release {
             minifyEnabled false
+            // same shared key as debug builds, so releases and local builds install over each other.
+            // Release, not debug, is what ships: a debuggable app starts ~4x slower on old devices.
+            signingConfig signingConfigs.debug
         }
     }
 

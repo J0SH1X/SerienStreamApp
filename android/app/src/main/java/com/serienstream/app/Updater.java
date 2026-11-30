@@ -58,11 +58,22 @@ final class Updater {
 
     /** Made on first use, so the version logic can be unit tested without Android's main looper. */
     private static final class Main { static final Handler H = new Handler(Looper.getMainLooper()); }
-    private static final ExecutorService io = Executors.newSingleThreadExecutor();
-    private static final OkHttpClient http = new OkHttpClient.Builder()
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .build();
+    private static final ExecutorService io = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "updater");
+        t.setPriority(Thread.MIN_PRIORITY); // never compete with the list for the CPU
+        return t;
+    });
+
+    /** Built on the updater thread on first use: setting up OkHttp/TLS is not free on old devices. */
+    private static final class Net {
+        static final OkHttpClient C = new OkHttpClient.Builder()
+                .connectTimeout(5, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
+                .build();
+    }
+
+    /** How long after start the automatic check waits, so the series list comes first. */
+    private static final long STARTUP_DELAY_MS = 5000;
 
     /** An update the user wants, waiting for "install unknown apps" to be allowed. */
     private static Info waitingForPermission;
@@ -104,12 +115,13 @@ final class Updater {
             cb.done(null, c.getString(R.string.update_needs_server));
             return;
         }
-        String installed = installedVersion(c);
+        Context app = c.getApplicationContext();
         io.execute(() -> {
             try {
+                String installed = installedVersion(app);
                 Request req = new Request.Builder().url(server + "/api/update/android").build();
                 JSONObject o;
-                try (Response resp = http.newCall(req).execute()) {
+                try (Response resp = Net.C.newCall(req).execute()) {
                     if (!resp.isSuccessful() || resp.body() == null) throw new IOException("HTTP " + resp.code());
                     o = new JSONObject(resp.body().string());
                 }
@@ -123,13 +135,19 @@ final class Updater {
         });
     }
 
-    /** On app start: quietly checks and, if there is a newer version, offers it. */
+    /**
+     * On app start: a few seconds later, checks in the background and, if there is a newer
+     * version, offers it. Nothing here runs before the series list is up.
+     */
     static void offerIfAvailable(Activity a) {
-        if (offeredThisRun || Sync.serverUrl(a) == null) return;
+        if (offeredThisRun) return;
         offeredThisRun = true;
-        check(a, (info, error) -> {
-            if (info != null && !a.isFinishing() && !a.isDestroyed()) offer(a, info);
-        });
+        Main.H.postDelayed(() -> {
+            if (a.isFinishing() || a.isDestroyed() || Sync.serverUrl(a) == null) return;
+            check(a, (info, error) -> {
+                if (info != null && !a.isFinishing() && !a.isDestroyed()) offer(a, info);
+            });
+        }, STARTUP_DELAY_MS);
     }
 
     /** From settings: says what it found either way. */
@@ -181,11 +199,17 @@ final class Updater {
         bar.setMax(1000);
         int pad = (int) (24 * a.getResources().getDisplayMetrics().density);
         bar.setPadding(pad, pad / 2, pad, 0);
-        Call call = http.newCall(new Request.Builder().url(info.url).build());
+        Call[] call = new Call[1]; // made on the updater thread
+        boolean[] cancelled = new boolean[1];
         AlertDialog progress = new AlertDialog.Builder(a)
                 .setTitle(a.getString(R.string.update_downloading, info.version))
                 .setView(bar)
-                .setNegativeButton(android.R.string.cancel, (x, w) -> call.cancel())
+                .setNegativeButton(android.R.string.cancel, (x, w) -> {
+                    synchronized (call) {
+                        cancelled[0] = true;
+                        if (call[0] != null) call[0].cancel();
+                    }
+                })
                 .setCancelable(false)
                 .show();
 
@@ -193,14 +217,18 @@ final class Updater {
         Context app = a.getApplicationContext();
         io.execute(() -> {
             try {
-                download(call, apk, info.size, fraction -> Main.H.post(() -> bar.setProgress((int) (fraction * 1000))));
+                synchronized (call) {
+                    if (cancelled[0]) return;
+                    call[0] = Net.C.newCall(new Request.Builder().url(info.url).build());
+                }
+                download(call[0], apk, info.size, fraction -> Main.H.post(() -> bar.setProgress((int) (fraction * 1000))));
                 Main.H.post(progress::dismiss);
                 startSession(app, apk); // the system now asks the user to confirm
             } catch (Exception e) {
                 apk.delete();
                 Main.H.post(() -> {
                     progress.dismiss();
-                    if (!call.isCanceled())
+                    if (!cancelled[0])
                         Toast.makeText(app, app.getString(R.string.update_failed, e.getMessage()), Toast.LENGTH_LONG).show();
                 });
             }

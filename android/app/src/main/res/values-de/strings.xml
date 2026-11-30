@@ -61,4 +61,15 @@
     <string name="sync_ok">Synchronisiert</string>
     <string name="sync_off">Synchronisierung ist aus</string>
     <string name="sync_unavailable">Sync-Server nicht erreichbar, läuft offline weiter</string>
+    <string name="update_check">Nach Updates suchen (installiert: %1$s)</string>
+    <string name="update_checking">Suche nach Updates…</string>
+    <string name="update_title">Update verfügbar</string>
+    <string name="update_message">Version %1$s ist verfügbar. Installiert: %2$s.</string>
+    <string name="update_install">Installieren</string>
+    <string name="update_later">Später</string>
+    <string name="update_downloading">Lade %1$s herunter…</string>
+    <string name="update_none">Du hast die neueste Version (%1$s).</string>
+    <string name="update_failed">Update fehlgeschlagen: %1$s</string>
+    <string name="update_needs_server">Updates kommen über den Sync-Server: bitte zuerst oben seine Adresse eintragen.</string>
+    <string name="update_allow_unknown">Erlaube SerienStream, Apps zu installieren, und geh dann zurück.</string>
 </resources>

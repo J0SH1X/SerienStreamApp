@@ -186,6 +186,7 @@ public class MainActivity extends AppCompatActivity {
 
         show(Screen.LIST);
         loadSeries();
+        Updater.offerIfAvailable(this);
 
         String slug = getIntent().getStringExtra("slug");
         if (savedInstanceState == null && SerienStreamApi.isValidSlug(slug)) {
@@ -302,6 +303,7 @@ public class MainActivity extends AppCompatActivity {
             episodesList.getAdapter().notifyDataSetChanged();
         Sync.setOnChanged(this::onSynced);
         Sync.request();
+        Updater.resume(this); // back from allowing "install unknown apps"
     }
 
     @Override

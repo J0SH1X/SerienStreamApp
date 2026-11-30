@@ -47,17 +47,24 @@ public final class Sync {
         main.postDelayed(pending, 500);
     }
 
+    /** The backend's base URL without a trailing slash, or null when no server is set (sync off). */
+    public static String serverUrl(Context c) {
+        String url = Prefs.syncUrl(c).trim();
+        if (url.isEmpty()) return null;
+        if (!url.contains("://")) url = "http://" + url;
+        return url.replaceAll("/+$", "");
+    }
+
     /** Syncs immediately. Main thread only. An empty server address turns sync off. */
     public static void run(Result result) {
         Context c = App.get();
-        String url = Prefs.syncUrl(c);
+        String url = serverUrl(c);
         String profile = Prefs.syncProfile(c);
-        if (url.isEmpty()) {
+        if (url == null) {
             if (result != null) result.done(false);
             return;
         }
-        if (!url.contains("://")) url = "http://" + url;
-        String endpoint = url.replaceAll("/+$", "") + "/api/sync/" + profile;
+        String endpoint = url + "/api/sync/" + profile;
         String body;
         try {
             body = Prefs.exportState(c).toString();

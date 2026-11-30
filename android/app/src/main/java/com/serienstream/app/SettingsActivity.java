@@ -88,6 +88,13 @@ public class SettingsActivity extends AppCompatActivity {
                     Toast.LENGTH_LONG).show());
         });
 
+        MaterialButton updateButton = findViewById(R.id.updateButton);
+        updateButton.setText(getString(R.string.update_check, Updater.installedVersion(this)));
+        updateButton.setOnClickListener(v -> {
+            saveSync(); // a just-typed server address counts
+            Updater.checkNow(this);
+        });
+
         loginButton.setOnClickListener(v -> {
             String email = emailInput.getText() != null ? emailInput.getText().toString().trim() : "";
             String pass = passwordInput.getText() != null ? passwordInput.getText().toString() : "";

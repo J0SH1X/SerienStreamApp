@@ -61,4 +61,15 @@
     <string name="sync_ok">Synced</string>
     <string name="sync_off">Sync is off</string>
     <string name="sync_unavailable">Sync server not reachable, continuing offline</string>
+    <string name="update_check">Check for updates (installed: %1$s)</string>
+    <string name="update_checking">Checking for updates…</string>
+    <string name="update_title">Update available</string>
+    <string name="update_message">Version %1$s is available. Installed: %2$s.</string>
+    <string name="update_install">Install</string>
+    <string name="update_later">Later</string>
+    <string name="update_downloading">Downloading %1$s…</string>
+    <string name="update_none">You have the newest version (%1$s).</string>
+    <string name="update_failed">Update failed: %1$s</string>
+    <string name="update_needs_server">Updates come through the sync server: enter its address above first.</string>
+    <string name="update_allow_unknown">Allow SerienStream to install apps, then go back.</string>
 </resources>

@@ -46,7 +46,7 @@ public class PlayerActivity extends AppCompatActivity {
     private static final String EXTRA_SEASON = "season";
     private static final String EXTRA_EPISODE = "episode";
     private static final String EXTRA_START = "start_ms";
-    private static final String UA = "Mozilla/5.0 (Linux; Android 14; SM-S926B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
+    static final String UA = "Mozilla/5.0 (Linux; Android 14; SM-S926B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
     private static final String FALLBACK_REFERER = "https://arianathankspecial.com/";
     private String referer = FALLBACK_REFERER;
 
@@ -58,6 +58,7 @@ public class PlayerActivity extends AppCompatActivity {
     private StreamExtractor nextExtractor; // binge: extracts the next episode's stream ahead of time
     private boolean preloadAsked;
     private boolean usedCachedStream;
+    private boolean playingLocal;
     private ArrayList<String> nextUrls; // binge: the preloaded next episode
     private int nextSeason, nextEpisode;
     private String nextTitle;
@@ -235,6 +236,19 @@ public class PlayerActivity extends AppCompatActivity {
         loadingOverlay.setVisibility(View.VISIBLE);
         loadingText.setText(R.string.player_extracting);
         if (extractor != null) extractor.destroy();
+        // a downloaded episode is always played from its file, however we got here
+        java.io.File local = Downloads.file(this, slug, season, episode);
+        playingLocal = local != null;
+        if (local != null) {
+            loadingText.setText(R.string.player_starting);
+            if (external) offerExternal(Downloads.shareUri(this, slug, season, episode), local);
+            else initPlayer(Uri.fromFile(local).toString());
+            return;
+        }
+        if (embedUrls.get(attempt).startsWith("file:")) { // deleted since this was queued
+            failAttempt(getString(R.string.player_no_url));
+            return;
+        }
         String[] cached = external ? null : Binge.takeStream(embedUrls.get(attempt));
         if (cached != null) { // extracted while the previous episode was playing
             usedCachedStream = true;
@@ -265,7 +279,7 @@ public class PlayerActivity extends AppCompatActivity {
         });
     }
 
-    private static String refererFor(String pageUrl, String embedUrl) {
+    static String refererFor(String pageUrl, String embedUrl) {
         for (String u : new String[]{pageUrl, embedUrl}) {
             try {
                 Uri p = Uri.parse(u);
@@ -276,6 +290,11 @@ public class PlayerActivity extends AppCompatActivity {
     }
 
     private void failAttempt(String message) {
+        if (playingLocal) { // no silent fallback to the network
+            Toast.makeText(this, R.string.download_broken, Toast.LENGTH_LONG).show();
+            finish();
+            return;
+        }
         if (usedCachedStream) { // the pre-extracted link may have expired: extract it fresh
             usedCachedStream = false;
             startAttempt();
@@ -306,7 +325,10 @@ public class PlayerActivity extends AppCompatActivity {
                 .setReadTimeoutMs(15000);
 
         MediaSource mediaSource;
-        if (streamUrl.contains(".m3u8")) {
+        if (playingLocal) {
+            mediaSource = new ProgressiveMediaSource.Factory(new androidx.media3.datasource.DefaultDataSource.Factory(this))
+                    .createMediaSource(MediaItem.fromUri(Uri.parse(streamUrl)));
+        } else if (streamUrl.contains(".m3u8")) {
             mediaSource = new HlsMediaSource.Factory(dataSourceFactory)
                     .createMediaSource(MediaItem.fromUri(Uri.parse(streamUrl)));
         } else {
@@ -380,6 +402,24 @@ public class PlayerActivity extends AppCompatActivity {
         startAttempt();
     }
 
+    private void offerExternal(Uri shared, java.io.File local) {
+        if (shared == null) { // nothing another app could open: play it ourselves
+            external = false;
+            initPlayer(Uri.fromFile(local).toString());
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_VIEW);
+        intent.setDataAndType(shared, "video/*");
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        intent.putExtra("title", title);
+        try {
+            startActivity(Intent.createChooser(intent, getString(R.string.player_external)));
+        } catch (Exception e) {
+            Toast.makeText(this, getString(R.string.player_error_fmt, e.getMessage()), Toast.LENGTH_LONG).show();
+        }
+        finish();
+    }
+
     private void offerExternal(String streamUrl) {
         Intent intent = new Intent(Intent.ACTION_VIEW);
         intent.setDataAndType(Uri.parse(streamUrl), "video/*");
@@ -406,6 +446,7 @@ public class PlayerActivity extends AppCompatActivity {
             nextEpisode = ep;
             nextTitle = t;
             String embed = urls.get(0);
+            if (embed.startsWith("file:")) return; // downloaded: nothing to extract
             if (nextExtractor != null) nextExtractor.destroy();
             StreamExtractor ex = new StreamExtractor(this);
             nextExtractor = ex;

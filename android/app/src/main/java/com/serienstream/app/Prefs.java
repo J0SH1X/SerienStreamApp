@@ -111,6 +111,13 @@ public final class Prefs {
         sp(c).edit().putString("player", external ? "external" : "internal").apply();
     }
 
+    // ---- re-encoding of downloads: "" keeps the file as it was downloaded ----
+    public static String convertTo(Context c) { return sp(c).getString("convertTo", ""); }
+    public static void setConvertTo(Context c, String mime) { sp(c).edit().putString("convertTo", mime).apply(); }
+    /** Fraction of the source's video bitrate to keep. */
+    public static float convertKeep(Context c) { return sp(c).getFloat("convertKeep", 0.5f); }
+    public static void setConvertKeep(Context c, float keep) { sp(c).edit().putFloat("convertKeep", keep).apply(); }
+
     public static String email(Context c) { return sp(c).getString("email", ""); }
     public static String password(Context c) { return sp(c).getString("password", ""); }
     public static boolean hasCredentials(Context c) { return !email(c).isEmpty() && !password(c).isEmpty(); }

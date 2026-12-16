@@ -72,4 +72,34 @@
     <string name="update_failed">Update fehlgeschlagen: %1$s</string>
     <string name="update_needs_server">Updates kommen über den Sync-Server: bitte zuerst oben seine Adresse eintragen.</string>
     <string name="update_allow_unknown">Erlaube SerienStream, Apps zu installieren, und geh dann zurück.</string>
+    <string name="download">Folge herunterladen</string>
+    <string name="download_cancel">Diesen Download abbrechen?</string>
+    <string name="download_cancel_yes">Download abbrechen</string>
+    <string name="download_delete">Die heruntergeladene Folge löschen?</string>
+    <string name="download_delete_yes">Löschen</string>
+    <string name="download_keep">Behalten</string>
+    <string name="download_broken">Die heruntergeladene Datei lässt sich nicht abspielen. Lösche sie, um die Folge zu streamen.</string>
+    <string name="download_channel">Downloads</string>
+    <string name="download_channel_done">Fertige Downloads</string>
+    <string name="download_preparing">Wird vorbereitet…</string>
+    <string name="download_waiting">Warte auf Netzwerk…</string>
+    <string name="download_left">noch %1$s</string>
+    <string name="download_queued">+%1$d wartend</string>
+    <string name="download_cancel_action">Abbrechen</string>
+    <string name="download_done">Heruntergeladen</string>
+    <string name="download_failed">Download fehlgeschlagen: %1$s</string>
+    <string name="download_err_network">Folge konnte nicht geladen werden</string>
+    <string name="download_err_no_link">kein funktionierender Stream gefunden</string>
+    <string name="download_err_storage">Datei konnte nicht gespeichert werden</string>
+    <string name="download_err_transfer">die Übertragung ist abgebrochen</string>
+    <string name="convert_title">Downloads</string>
+    <string name="convert_summary">Folgen nach dem Herunterladen mit dem Hardware-Encoder dieses Geräts neu kodieren, um Platz zu sparen. Kostet Zeit und Akku. Wenn es fehlschlägt, bleibt das Original.</string>
+    <string name="convert_off">Original behalten</string>
+    <string name="convert_size">Größe</string>
+    <string name="convert_high" formatted="false">Hohe Qualität (ca. 30 % kleiner)</string>
+    <string name="convert_balanced">Ausgewogen (ca. halb so groß)</string>
+    <string name="convert_small" formatted="false">Klein (ca. 60 % kleiner)</string>
+    <string name="download_converting">Konvertiere · %1$s</string>
+    <string name="download_done_not_converted">Heruntergeladen (Konvertierung fehlgeschlagen, Original behalten)</string>
+    <string name="download_done_not_smaller">Heruntergeladen (Konvertierung hätte nichts gespart, Original behalten)</string>
 </resources>

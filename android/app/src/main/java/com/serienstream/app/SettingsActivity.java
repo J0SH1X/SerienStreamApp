@@ -28,6 +28,41 @@ public class SettingsActivity extends AppCompatActivity {
         Prefs.setSync(this, String.valueOf(syncUrlInput.getText()), String.valueOf(syncProfileInput.getText()));
     }
 
+    /** Downloads section: offers the video formats this device can encode in hardware. */
+    private void setupConversion() {
+        android.view.View section = findViewById(R.id.convertSection);
+        if (Tv.is(this)) { section.setVisibility(android.view.View.GONE); return; }
+
+        RadioGroup formats = findViewById(R.id.convertFormats);
+        android.view.View sizes = findViewById(R.id.convertSizes);
+        String current = Prefs.convertTo(this);
+        java.util.List<String> mimes = new java.util.ArrayList<>();
+        mimes.add("");
+        mimes.addAll(Converter.available());
+        for (String mime : mimes) {
+            com.google.android.material.radiobutton.MaterialRadioButton b =
+                    new com.google.android.material.radiobutton.MaterialRadioButton(this);
+            b.setId(android.view.View.generateViewId());
+            b.setText(mime.isEmpty() ? getString(R.string.convert_off) : Converter.label(mime));
+            b.setTextColor(0xFFFFFFFF);
+            b.setTag(mime);
+            formats.addView(b);
+            if (mime.equals(current)) formats.check(b.getId());
+        }
+        sizes.setVisibility(current.isEmpty() ? android.view.View.GONE : android.view.View.VISIBLE);
+        formats.setOnCheckedChangeListener((g, id) -> {
+            String mime = (String) g.findViewById(id).getTag();
+            Prefs.setConvertTo(this, mime);
+            sizes.setVisibility(mime.isEmpty() ? android.view.View.GONE : android.view.View.VISIBLE);
+        });
+
+        RadioGroup size = findViewById(R.id.convertSizeGroup);
+        float keep = Prefs.convertKeep(this);
+        size.check(keep > 0.6f ? R.id.convertHigh : keep < 0.42f ? R.id.convertSmall : R.id.convertBalanced);
+        size.setOnCheckedChangeListener((g, id) -> Prefs.setConvertKeep(this,
+                id == R.id.convertHigh ? 0.7f : id == R.id.convertSmall ? 0.35f : 0.5f));
+    }
+
     @Override
     protected void onPause() {
         super.onPause();
@@ -61,6 +96,8 @@ public class SettingsActivity extends AppCompatActivity {
         RadioGroup playerGroup = findViewById(R.id.playerGroup);
         playerGroup.check(Prefs.isExternalPlayer(this) ? R.id.playerExternal : R.id.playerInternal);
         playerGroup.setOnCheckedChangeListener((g, id) -> Prefs.setExternalPlayer(this, id == R.id.playerExternal));
+
+        setupConversion();
 
         TextView loginStatus = findViewById(R.id.loginStatus);
         TextInputEditText emailInput = findViewById(R.id.emailInput);

@@ -114,6 +114,84 @@
                 android:textSize="16sp" />
         </RadioGroup>
 
+        <LinearLayout
+            android:id="@+id/convertSection"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="28dp"
+                android:text="@string/convert_title"
+                android:textColor="#FF6B35"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="@string/convert_summary"
+                android:textColor="#AAAAAA"
+                android:textSize="13sp" />
+
+            <RadioGroup
+                android:id="@+id/convertFormats"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp" />
+
+            <LinearLayout
+                android:id="@+id/convertSizes"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/convert_size"
+                    android:textColor="#AAAAAA"
+                    android:textSize="13sp" />
+
+                <RadioGroup
+                    android:id="@+id/convertSizeGroup"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content">
+
+                <RadioButton
+                    android:id="@+id/convertHigh"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:buttonTint="#FF6B35"
+                    android:text="@string/convert_high"
+                    android:textColor="#FFFFFF"
+                    android:textSize="15sp" />
+
+                <RadioButton
+                    android:id="@+id/convertBalanced"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:buttonTint="#FF6B35"
+                    android:text="@string/convert_balanced"
+                    android:textColor="#FFFFFF"
+                    android:textSize="15sp" />
+
+                <RadioButton
+                    android:id="@+id/convertSmall"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:buttonTint="#FF6B35"
+                    android:text="@string/convert_small"
+                    android:textColor="#FFFFFF"
+                    android:textSize="15sp" />
+                </RadioGroup>
+            </LinearLayout>
+        </LinearLayout>
+
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

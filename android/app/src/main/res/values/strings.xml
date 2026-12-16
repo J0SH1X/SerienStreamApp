@@ -72,4 +72,34 @@
     <string name="update_failed">Update failed: %1$s</string>
     <string name="update_needs_server">Updates come through the sync server: enter its address above first.</string>
     <string name="update_allow_unknown">Allow SerienStream to install apps, then go back.</string>
+    <string name="download">Download episode</string>
+    <string name="download_cancel">Cancel this download?</string>
+    <string name="download_cancel_yes">Cancel download</string>
+    <string name="download_delete">Delete the downloaded episode?</string>
+    <string name="download_delete_yes">Delete</string>
+    <string name="download_keep">Keep</string>
+    <string name="download_broken">The downloaded file could not be played. Delete it to stream this episode.</string>
+    <string name="download_channel">Downloads</string>
+    <string name="download_channel_done">Finished downloads</string>
+    <string name="download_preparing">Preparing…</string>
+    <string name="download_waiting">Waiting for network…</string>
+    <string name="download_left">%1$s left</string>
+    <string name="download_queued">+%1$d waiting</string>
+    <string name="download_cancel_action">Cancel</string>
+    <string name="download_done">Downloaded</string>
+    <string name="download_failed">Download failed: %1$s</string>
+    <string name="download_err_network">could not load the episode</string>
+    <string name="download_err_no_link">no working stream found</string>
+    <string name="download_err_storage">could not save the file</string>
+    <string name="download_err_transfer">the transfer broke off</string>
+    <string name="convert_title">Downloads</string>
+    <string name="convert_summary">Re-encode episodes after downloading to save space, using this device\'s hardware video encoder. Takes extra time and battery. If it fails, the original is kept.</string>
+    <string name="convert_off">Keep original</string>
+    <string name="convert_size">Size</string>
+    <string name="convert_high" formatted="false">High quality (about 30% smaller)</string>
+    <string name="convert_balanced">Balanced (about half the size)</string>
+    <string name="convert_small" formatted="false">Small (about 60% smaller)</string>
+    <string name="download_converting">Converting · %1$s</string>
+    <string name="download_done_not_converted">Downloaded (conversion failed, kept the original)</string>
+    <string name="download_done_not_smaller">Downloaded (converting did not make it smaller, kept the original)</string>
 </resources>

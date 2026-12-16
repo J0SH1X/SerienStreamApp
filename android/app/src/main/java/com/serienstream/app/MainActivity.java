@@ -304,7 +304,18 @@ public class MainActivity extends AppCompatActivity {
         Sync.setOnChanged(this::onSynced);
         Sync.request();
         Updater.resume(this); // back from allowing "install unknown apps"
+        mainHandler.removeCallbacks(downloadTicker);
+        mainHandler.post(downloadTicker);
     }
+
+    /** Keeps the progress on the episodes' download buttons current. */
+    private final Runnable downloadTicker = new Runnable() {
+        @Override public void run() {
+            RecyclerView.Adapter<?> a = episodesList.getAdapter();
+            if (a != null && !tv && screen == Screen.SERIES) a.notifyItemRangeChanged(0, a.getItemCount(), "download");
+            mainHandler.postDelayed(this, 1500);
+        }
+    };
 
     @Override
     protected void onDestroy() {
@@ -316,6 +327,7 @@ public class MainActivity extends AppCompatActivity {
     protected void onPause() {
         super.onPause();
         Sync.setOnChanged(null);
+        mainHandler.removeCallbacks(downloadTicker);
         HomeRow.update(this); // leaving for the player or the home screen
     }
 
@@ -640,6 +652,11 @@ public class MainActivity extends AppCompatActivity {
         // consumed here, whatever happens next: it must never carry over to a later, manual pick
         boolean auto = autoPlay;
         autoPlay = false;
+        File local = Downloads.file(this, slug, season, ep.number);
+        if (local != null) { // downloaded: no hoster lookup, no network
+            launchPlayer(Collections.singletonList(localUrl(local)), auto);
+            return;
+        }
         showLoading(true);
         executor.execute(() -> {
             try {
@@ -672,6 +689,49 @@ public class MainActivity extends AppCompatActivity {
                 mainHandler.post(() -> { showLoading(false); toast(e); });
             }
         });
+    }
+
+    private static String localUrl(File f) {
+        return android.net.Uri.fromFile(f).toString();
+    }
+
+    // ==================== downloads (phone/tablet) ====================
+
+    private void onDownloadClicked(String slug, int season, SerienStreamApi.EpisodeItem ep) {
+        int state = Downloads.state(this, slug, season, ep.number);
+        if (state == Downloads.NONE) {
+            startDownload(slug, season, ep);
+            return;
+        }
+        boolean done = state == Downloads.DONE;
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle(done ? R.string.download_delete : R.string.download_cancel)
+                .setPositiveButton(done ? R.string.download_delete_yes : R.string.download_cancel_yes, (d, w) -> {
+                    DownloadService.cancel(this, Prefs.seenKey(slug, season, ep.number));
+                    Downloads.remove(this, slug, season, ep.number);
+                    if (episodesList.getAdapter() != null) episodesList.getAdapter().notifyDataSetChanged();
+                })
+                .setNegativeButton(R.string.download_keep, null)
+                .show();
+    }
+
+    private void startDownload(String slug, int season, SerienStreamApi.EpisodeItem ep) {
+        String write = android.Manifest.permission.WRITE_EXTERNAL_STORAGE;
+        if (android.os.Build.VERSION.SDK_INT < 29
+                && checkSelfPermission(write) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{write}, 1); // the user taps download again after allowing it
+            return;
+        }
+        String notify = android.Manifest.permission.POST_NOTIFICATIONS;
+        if (android.os.Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(notify) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{notify}, 2); // the download runs either way
+        }
+        DownloadService.enqueue(this, slug, currentTitle != null ? currentTitle : slug,
+                season, ep.number, episodeTitle(ep, german), preferredLanguageId());
+        mainHandler.postDelayed(() -> {
+            if (episodesList.getAdapter() != null) episodesList.getAdapter().notifyDataSetChanged();
+        }, 300);
     }
 
     private List<String> resolveUrls(List<SerienStreamApi.HosterLink> hosters, int max) {
@@ -802,11 +862,16 @@ public class MainActivity extends AppCompatActivity {
             try {
                 Next n = findNext(slug, season, episode, eps, seasons);
                 if (n == null) return;
-                List<SerienStreamApi.HosterLink> hosters = new ArrayList<>();
-                for (SerienStreamApi.HosterLink h : api.getHosterLinks(slug, n.season, n.ep.number)) {
-                    if (h.languageId == lang) hosters.add(h);
+                File local = Downloads.file(this, slug, n.season, n.ep.number);
+                if (local != null) {
+                    n.urls = Collections.singletonList(localUrl(local));
+                } else {
+                    List<SerienStreamApi.HosterLink> hosters = new ArrayList<>();
+                    for (SerienStreamApi.HosterLink h : api.getHosterLinks(slug, n.season, n.ep.number)) {
+                        if (h.languageId == lang) hosters.add(h);
+                    }
+                    n.urls = resolveUrls(hosters, 3);
                 }
-                n.urls = resolveUrls(hosters, 3);
                 mainHandler.post(() -> {
                     preloaded = n;
                     if (!n.urls.isEmpty()) done.onNext(n.urls, n.season, n.ep.number, playerTitle(n.season, n.ep.number));
@@ -998,6 +1063,16 @@ public class MainActivity extends AppCompatActivity {
             });
             h.itemView.setOnClickListener(v -> onClick.onClick(ep));
             if (tv) {
+                h.download.setVisibility(View.GONE);
+            } else {
+                int state = Downloads.state(MainActivity.this, slug, season, ep.number);
+                boolean running = state != Downloads.NONE && state != Downloads.DONE;
+                h.download.setText(state == Downloads.NONE ? "⬇" : running ? state + "%" : "✓");
+                h.download.setTextSize(running ? 12 : 20);
+                h.download.setContentDescription(getString(R.string.download));
+                h.download.setOnClickListener(v -> onDownloadClicked(slug, season, ep));
+            }
+            if (tv) {
                 // the remote can't reach the tiny checkbox comfortably: hold OK toggles "seen"
                 h.seen.setFocusable(false);
                 h.itemView.setOnLongClickListener(v -> { h.seen.toggle(); return true; });
@@ -1007,7 +1082,7 @@ public class MainActivity extends AppCompatActivity {
         @Override public int getItemCount() { return items.size(); }
 
         class VH extends RecyclerView.ViewHolder {
-            final TextView number, title, subtitle, resume;
+            final TextView number, title, subtitle, resume, download;
             final CheckBox seen;
             VH(View v) {
                 super(v);
@@ -1015,6 +1090,7 @@ public class MainActivity extends AppCompatActivity {
                 title = v.findViewById(R.id.episodeTitle);
                 subtitle = v.findViewById(R.id.episodeSubtitle);
                 resume = v.findViewById(R.id.episodeResume);
+                download = v.findViewById(R.id.episodeDownload);
                 seen = v.findViewById(R.id.episodeSeen);
             }
         }

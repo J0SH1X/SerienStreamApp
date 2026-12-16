@@ -5,6 +5,7 @@ var https = require('https');
 var fs = require('fs');
 var path = require('path');
 var url = require('url');
+var dns = require('dns');
 
 var PORT = parseInt(process.env.PORT || '8787', 10);
 var HOST = process.env.HOST || '127.0.0.1';
@@ -73,7 +74,7 @@ function postRaw(target, body) {
   return new Promise(function (resolve, reject) {
     var u = url.parse(target);
     var req = https.request({
-      host: u.hostname, port: u.port, path: u.path, method: 'POST',
+      host: u.hostname, port: u.port, path: u.path, method: 'POST', lookup: siteLookup,
       headers: {
         'User-Agent': UA, 'Content-Type': 'application/x-www-form-urlencoded',
         'Content-Length': Buffer.byteLength(body), 'Cookie': cookieHeader(),
@@ -87,6 +88,78 @@ function postRaw(target, body) {
     req.setTimeout(15000, function () { req.abort(); reject(new Error('login timeout')); });
     req.on('error', reject);
     req.end(body);
+  });
+}
+
+// ------------------------------------------------------------ DNS over HTTPS
+// ISPs hijack the DNS answers for the sites we scrape (e.g. the German CUII block), so those names
+// are resolved over HTTPS. Other names, and everything if no resolver answers, use the system's DNS.
+
+var DOH_HOSTS = /(^|\.)(serienstream|filmpalast)\.to$/i;
+var DOH_URLS = ['https://1.1.1.1/dns-query', 'https://1.0.0.1/dns-query', 'https://8.8.8.8/resolve', 'https://8.8.4.4/resolve'];
+var DOH_TTL = 5 * 60 * 1000;
+var dohCache = {};
+var dohPending = {};
+
+function dohQuery(endpoint, host) {
+  return new Promise(function (resolve, reject) {
+    var u = url.parse(endpoint + '?type=A&name=' + encodeURIComponent(host));
+    var timer;
+    function fail(e) { clearTimeout(timer); reject(e); }
+    var req = https.get({ host: u.hostname, path: u.path, headers: { Accept: 'application/dns-json' } }, function (res) {
+      var chunks = [];
+      res.on('data', function (c) { chunks.push(c); });
+      res.on('error', fail);
+      res.on('end', function () {
+        clearTimeout(timer);
+        try {
+          if (res.statusCode !== 200) throw new Error('HTTP ' + res.statusCode);
+          var ips = (JSON.parse(Buffer.concat(chunks).toString('utf8')).Answer || [])
+            .filter(function (a) { return a.type === 1; }).map(function (a) { return a.data; });
+          if (!ips.length) throw new Error('no A records');
+          resolve(ips);
+        } catch (e) { reject(e); }
+      });
+    });
+    timer = setTimeout(function () { req.abort(); reject(new Error('timeout')); }, 4000);
+    req.on('error', fail);
+  });
+}
+
+function dohResolve(host) {
+  var hit = dohCache[host];
+  if (hit && Date.now() - hit.at < DOH_TTL) return Promise.resolve(hit.ips);
+  if (dohPending[host]) return dohPending[host];
+  var i = 0;
+  function next(err) {
+    if (i >= DOH_URLS.length) {
+      if (hit) return hit.ips;
+      throw err;
+    }
+    return dohQuery(DOH_URLS[i++], host).then(function (ips) {
+      dohCache[host] = { ips: ips, at: Date.now() };
+      return ips;
+    }, next);
+  }
+  var p = Promise.resolve().then(next);
+  dohPending[host] = p;
+  function done() { delete dohPending[host]; }
+  p.then(done, done);
+  return p;
+}
+
+/** Drop-in for dns.lookup, for the `lookup` option of http(s).request. */
+function siteLookup(host, opts, cb) {
+  if (typeof opts === 'function') { cb = opts; opts = {}; }
+  if (!DOH_HOSTS.test(host) || opts.family === 6) return dns.lookup(host, opts, cb);
+  dohResolve(host).then(function (ips) {
+    process.nextTick(function () {
+      if (opts.all) cb(null, ips.map(function (ip) { return { address: ip, family: 4 }; }));
+      else cb(null, ips[0], 4);
+    });
+  }, function (err) {
+    console.log('DoH failed for ' + host + ' (' + err.message + '), using system DNS');
+    dns.lookup(host, opts, cb);
   });
 }
 
@@ -107,7 +180,7 @@ function fetchRaw(target, opts) {
     if (isSiteHost(u.hostname) && cookieHeader()) {
       headers.Cookie = cookieHeader();
     }
-    var req = lib.request({ host: u.hostname, port: u.port, path: u.path, method: 'GET', headers: headers }, function (res) {
+    var req = lib.request({ host: u.hostname, port: u.port, path: u.path, method: 'GET', headers: headers, lookup: siteLookup }, function (res) {
       var st = res.statusCode;
       if (isSiteHost(u.hostname)) parseCookies(res);
       if (st >= 300 && st < 400 && res.headers.location && left > 0) {
@@ -546,7 +619,7 @@ function handleProxy(req, res, q) {
     if (referer) { headers.Referer = referer; headers.Origin = referer.replace(/\/$/, ''); }
     if (req.headers.range) headers.Range = req.headers.range;
     var headersIn = false;
-    var up = lib.request({ host: u.hostname, port: u.port, path: u.path, method: 'GET', headers: headers }, function (r) {
+    var up = lib.request({ host: u.hostname, port: u.port, path: u.path, method: 'GET', headers: headers, lookup: siteLookup }, function (r) {
       headersIn = true;
       if (r.statusCode >= 300 && r.statusCode < 400 && r.headers.location && hops++ < 5) {
         r.resume();

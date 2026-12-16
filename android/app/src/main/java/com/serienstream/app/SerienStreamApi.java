@@ -40,6 +40,7 @@ public class SerienStreamApi {
     private volatile boolean loggedIn = false;
 
     private final OkHttpClient client = new OkHttpClient.Builder()
+            .dns(Doh.DNS)
             .followRedirects(false)
             .followSslRedirects(false)
             .connectTimeout(15, TimeUnit.SECONDS)

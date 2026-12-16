@@ -47,6 +47,7 @@ function parseCookies(res) {
 }
 
 function doLogin(email, password) {
+  cookies = {}; // with an old session the site redirects away from the form and the login fails
   return fetchRaw(BASE + '/login', { redirects: 0 }).then(function (r) {
     parseCookies(r);
     var html = r.body.toString('utf8');
@@ -63,7 +64,7 @@ function doLogin(email, password) {
       return true;
     }
     loggedIn = false;
-    console.log('login failed (HTTP ' + r.statusCode + ')');
+    console.log('login failed (HTTP ' + r.statusCode + (r.headers.location ? ' to ' + r.headers.location : '') + ')');
     return false;
   });
 }
@@ -625,9 +626,17 @@ function parseForm(body) {
   return o;
 }
 
+function log(msg) { console.log(new Date().toISOString().slice(11, 23) + ' ' + msg); }
+
 function api(req, res, pathname, q) {
   var p;
+  var started = Date.now();
   if (pathname === '/api/ping') return sendJson(res, 200, { ok: true }, true);
+  if (pathname === '/api/log') { // playback timings from the UI
+    log('ui: ' + String(q.m || '').replace(/[\r\n]+/g, ' ').slice(0, 200));
+    res.writeHead(204);
+    return res.end();
+  }
   if (pathname === '/api/status') return sendJson(res, 200, { loggedIn: loggedIn, hasCreds: !!loadCreds() });
   if (pathname === '/api/login' && req.method === 'POST') {
     readBody(req).then(function (body) {
@@ -669,8 +678,11 @@ function api(req, res, pathname, q) {
   }
   else return sendJson(res, 404, { error: 'unknown endpoint' });
 
-  p.then(function (data) { sendJson(res, 200, data); }).catch(function (err) {
-    console.log('[' + pathname + '] ' + err.message);
+  p.then(function (data) {
+    log(pathname + ' ' + (Date.now() - started) + 'ms');
+    sendJson(res, 200, data);
+  }).catch(function (err) {
+    log('[' + pathname + '] ' + err.message + ' after ' + (Date.now() - started) + 'ms');
     sendJson(res, err.gate ? 503 : 502, { error: err.message, gate: !!err.gate });
   });
 }
@@ -710,6 +722,14 @@ server.on('error', function (e) {
 });
 
 process.on('uncaughtException', function (e) { console.log('uncaught: ' + e.stack); });
+
+// a late timer means this process (or the whole TV) was too busy to run it
+var lastTick = Date.now();
+setInterval(function () {
+  var late = Date.now() - lastTick - 500;
+  lastTick = Date.now();
+  if (late > 200) log('server lag ' + late + 'ms');
+}, 500);
 
 server.listen(PORT, HOST, function () {
   console.log('SerienStream server on http://' + HOST + ':' + PORT);

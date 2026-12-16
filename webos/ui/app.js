@@ -831,6 +831,12 @@
   var P = { tok: 0, ctx: null, hosters: [], cands: [], ci: 0, hi: 0, timer: null, started: false, marked: false, resume: 0, active: false, osdTimer: null };
   var video = $('video');
 
+  /** Playback timings go to the server log (/tmp/serienstream.log on the TV). */
+  function diag(msg) {
+    var at = video.currentTime ? ' @' + video.currentTime.toFixed(1) + 's' : '';
+    fetch('/api/log?m=' + encodeURIComponent(msg + at)).catch(function () { /* logging only */ });
+  }
+
   function showLoading(msg) { $('loading').classList.remove('hidden'); $('loading-text').textContent = msg || ''; }
   function hideLoading() { $('loading').classList.add('hidden'); }
 
@@ -947,15 +953,22 @@
       return;
     }
     P.started = false;
+    P.loadAt = Date.now();
+    P.stallAt = 0;
+    P.tickAt = 0;
+    diag('load candidate ' + (P.ci + 1) + '/' + P.cands.length + (P.cands[P.ci].indexOf('/p?u=') >= 0 ? ' proxy' : ' direct') + (P.preUsed ? ' preloaded' : ''));
     video.src = P.cands[P.ci];
     video.load();
     var p = video.play();
     if (p && p.catch) p.catch(function () { /* autoplay or abort, handled by events */ });
-    P.timer = setTimeout(function () { if (!P.started) { P.ci++; tryCand(tok); } }, 25000);
+    P.timer = setTimeout(function () { if (!P.started) { diag('candidate timed out'); P.ci++; tryCand(tok); } }, 25000);
   }
 
   video.addEventListener('playing', function () {
     if (!P.active) return;
+    if (!P.started) diag('playing, ' + (Date.now() - P.loadAt) + 'ms after load');
+    else if (P.stallAt) diag('resumed after ' + (Date.now() - P.stallAt) + 'ms');
+    P.stallAt = 0;
     P.started = true;
     P.resume = 0;
     clearTimeout(P.timer);
@@ -965,7 +978,12 @@
   video.addEventListener('loadedmetadata', function () {
     if (P.resume > 0) video.currentTime = P.resume; // kept until 'playing' so a failover candidate seeks too
   });
-  video.addEventListener('waiting', function () { if (P.active && P.started) showLoading(''); });
+  video.addEventListener('waiting', function () {
+    if (!P.active || !P.started) return;
+    P.stallAt = Date.now();
+    diag('buffering');
+    showLoading('');
+  });
   video.addEventListener('canplay', function () { if (P.active && P.started) hideLoading(); });
   function saveProgressNow() {
     var c = P.ctx;
@@ -978,6 +996,10 @@
   video.addEventListener('timeupdate', function () {
     if (!P.active) return;
     updateOsd();
+    // a gap without a 'waiting' event is a stall the player did not report
+    var now = Date.now();
+    if (P.started && P.tickAt && now - P.tickAt > 1500 && !video.seeking) diag('no timeupdate for ' + (now - P.tickAt) + 'ms');
+    P.tickAt = video.paused ? 0 : now;
     if (Date.now() - (P.lastSave || 0) > 5000) { P.lastSave = Date.now(); saveProgressNow(); }
     if (!P.marked && video.duration > 60 && video.currentTime / video.duration >= 0.8) {
       P.marked = true;
@@ -985,8 +1007,10 @@
       if (settings.binge) preloadNext();
     }
   });
+  video.addEventListener('pause', function () { P.tickAt = 0; });
   video.addEventListener('error', function () {
     if (!P.active || !video.getAttribute('src')) return;
+    diag('video error ' + (video.error ? video.error.code : '?'));
     clearTimeout(P.timer);
     if (P.started) P.resume = video.currentTime;
     P.ci++;
@@ -994,6 +1018,7 @@
   });
   video.addEventListener('ended', function () {
     if (!P.active) return;
+    diag('ended, next stream ' + (P.pre && P.pre.stream ? 'preloaded' : 'not preloaded'));
     if (P.ctx) clearProgress(P.ctx.slug, P.ctx.season, P.ctx.n);
     markWatched();
     if (P.ctx && P.ctx.movie) exitPlayer();
@@ -1020,10 +1045,14 @@
     });
   }
 
+  // pause between the two preload requests, so the TV does not get all the work at once
+  var PRELOAD_GAP_MS = 5000;
+
   /** Binge, at 80%: resolve the next episode's hosters and stream so it starts right away. */
   function preloadNext() {
     var c = P.ctx, tok = P.tok;
     if (!c || c.movie) return;
+    diag('preload start');
     nextOf(c).then(function (nx) {
       if (!nx || tok !== P.tok) return;
       var ep = (nx.eps || V.eps)[nx.epIdx];
@@ -1032,9 +1061,14 @@
         if (!hs.length || tok !== P.tok) return;
         var pre = { from: c, next: nx, hosters: hs, stream: null };
         P.pre = pre;
-        return api(hosterPath(hs[0])).then(function (st) { pre.stream = st; });
+        diag('preload hosters ready');
+        setTimeout(function () {
+          if (tok !== P.tok) return;
+          api(hosterPath(hs[0])).then(function (st) { pre.stream = st; diag('preload stream ready'); })
+            .catch(function (err) { diag('preload stream failed: ' + err.message); });
+        }, PRELOAD_GAP_MS);
       });
-    }).catch(function () { /* playNext falls back to the normal path */ });
+    }).catch(function (err) { diag('preload failed: ' + err.message); }); // playNext falls back to the normal path
   }
 
   function playNext() {

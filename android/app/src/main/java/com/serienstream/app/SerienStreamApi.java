@@ -71,6 +71,7 @@ public class SerienStreamApi {
     public boolean isLoggedIn() { return loggedIn; }
 
     public boolean login(String email, String password) throws IOException {
+        cookieStore.clear(); // with an old session the site redirects away from the form and the login fails
         Request getLogin = new Request.Builder().url(BASE + "/login").header("User-Agent", UA).build();
         String csrfToken;
         try (Response resp = client.newCall(getLogin).execute()) {

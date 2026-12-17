@@ -75,7 +75,7 @@ public final class Sync {
         network.execute(() -> {
             try {
                 Request request = new Request.Builder().url(endpoint)
-                        .post(RequestBody.create(body, MediaType.get("application/json")))
+                        .post(RequestBody.create(MediaType.get("application/json"), body))
                         .build();
                 JSONObject remote;
                 try (Response response = http.newCall(request).execute()) {
@@ -89,7 +89,7 @@ public final class Sync {
                         // the profile may have been switched while we were waiting
                         if (profile.equals(Prefs.syncProfile(c)) && Prefs.importState(c, remote)) {
                             if (onChanged != null) onChanged.run();
-                            HomeRow.update(c);
+                            App.get().platform().updateHomeRow(c);
                         }
                         finish(c, result, true);
                     } catch (Exception e) {

@@ -14,7 +14,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
-import java.nio.charset.StandardCharsets;
+import java.nio.charset.Charset;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -32,6 +32,7 @@ import okhttp3.Request;
 import okhttp3.Response;
 
 public class SerienStreamApi {
+    private static final Charset UTF_8 = Charset.forName("UTF-8"); // StandardCharsets needs Android 4.4
 
     private static final String BASE = "https://serienstream.to";
     private static final String UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
@@ -305,7 +306,7 @@ public class SerienStreamApi {
 
     private static List<SeriesItem> readCache(File f) {
         List<SeriesItem> list = new ArrayList<>();
-        try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(f), UTF_8))) {
             String line;
             while ((line = r.readLine()) != null) {
                 String[] p = line.split("\t", 3);
@@ -319,7 +320,7 @@ public class SerienStreamApi {
     private static void writeCache(File f, List<SeriesItem> list) {
         // via a temp file: the cache is shown before any network call, so it must never be half written
         File tmp = new File(f.getPath() + ".tmp");
-        try (Writer w = new OutputStreamWriter(new FileOutputStream(tmp), StandardCharsets.UTF_8)) {
+        try (Writer w = new OutputStreamWriter(new FileOutputStream(tmp), UTF_8)) {
             for (SeriesItem s : list) {
                 w.write(s.slug + "\t" + s.title.replace('\t', ' ') + "\t" + s.search.replace('\t', ' ') + "\n");
             }

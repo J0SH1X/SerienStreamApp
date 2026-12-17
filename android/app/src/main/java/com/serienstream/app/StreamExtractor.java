@@ -15,12 +15,9 @@ import android.webkit.WebViewClient;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 
-public class StreamExtractor {
-
-    public interface Callback {
-        void onStreamFound(String url);
-        void onError(String message);
-    }
+/** Android 5+: lets the hoster's page run in a WebView and watches for the stream it requests. */
+@androidx.annotation.RequiresApi(21)
+public class StreamExtractor implements Extractor {
 
     private final Context context;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -30,7 +27,7 @@ public class StreamExtractor {
     private volatile String pageUrl;
 
     /** URL of the page that was loaded when the stream was found (used for Referer/Origin). */
-    public String getPageUrl() { return pageUrl; }
+    @Override public String getPageUrl() { return pageUrl; }
 
     private void foundStream(Callback callback, String url) {
         try { if (webView != null) pageUrl = webView.getUrl(); } catch (Exception ignored) {}
@@ -41,6 +38,7 @@ public class StreamExtractor {
         this.context = context;
     }
 
+    @Override
     @SuppressLint("SetJavaScriptEnabled")
     public void extract(String embedUrl, Callback callback) {
         found.set(false);
@@ -199,6 +197,7 @@ public class StreamExtractor {
         });
     }
 
+    @Override
     public void destroy() {
         found.set(true);
         cleanup();

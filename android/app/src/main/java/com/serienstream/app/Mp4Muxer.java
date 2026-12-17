@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 
 /** Puts a video-only and an audio-only file (MPEG-TS or fMP4) into one MP4, without re-encoding. */
+@androidx.annotation.RequiresApi(21)
 final class Mp4Muxer {
     private Mp4Muxer() {}
 

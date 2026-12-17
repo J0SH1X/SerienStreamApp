@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:background="#0A0A0A"
+        android:gravity="center_vertical">
+
+        <ImageView android:id="@+id/back" style="@style/LegacyIconButton" android:contentDescription="@string/back" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingLeft="12dp"
+            android:text="@string/settings"
+            android:textColor="#FFFFFF"
+            android:textSize="19sp" />
+    </LinearLayout>
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="match_parent">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:focusable="true"
+            android:focusableInTouchMode="true"
+            android:orientation="vertical"
+            android:paddingBottom="28dp"
+            android:paddingLeft="20dp"
+            android:paddingRight="20dp">
+
+            <TextView style="@style/LegacySection" android:text="@string/language" />
+            <TextView style="@style/LegacySummary" android:text="@string/language_summary" />
+            <RadioGroup android:id="@+id/langGroup" android:layout_width="match_parent" android:layout_height="wrap_content">
+                <RadioButton android:id="@+id/langDe" style="@style/LegacyRadio" android:text="@string/lang_german" />
+                <RadioButton android:id="@+id/langEn" style="@style/LegacyRadio" android:text="@string/lang_english" />
+            </RadioGroup>
+
+            <TextView style="@style/LegacySection" android:text="@string/setting_player" />
+            <TextView style="@style/LegacySummary" android:text="@string/setting_player_summary" />
+            <RadioGroup android:id="@+id/playerGroup" android:layout_width="match_parent" android:layout_height="wrap_content">
+                <RadioButton android:id="@+id/playerInternal" style="@style/LegacyRadio" android:text="@string/legacy_player_internal" />
+                <RadioButton android:id="@+id/playerExternal" style="@style/LegacyRadio" android:text="@string/player_opt_external" />
+            </RadioGroup>
+
+            <TextView style="@style/LegacySection" android:text="@string/sync" />
+            <TextView style="@style/LegacySummary" android:text="@string/sync_summary" />
+            <EditText android:id="@+id/syncProfile" style="@style/LegacyInput" android:hint="@string/sync_profile_hint" android:inputType="textNoSuggestions" />
+            <EditText android:id="@+id/syncUrl" style="@style/LegacyInput" android:hint="@string/sync_url_hint" android:inputType="textUri" />
+            <Button android:id="@+id/syncButton" style="@style/LegacyButton" android:text="@string/sync_button" />
+            <Button android:id="@+id/updateButton" style="@style/LegacyButton" />
+
+            <TextView style="@style/LegacySection" android:text="@string/account" />
+            <TextView style="@style/LegacySummary" android:text="@string/account_summary" />
+            <TextView android:id="@+id/loginStatus" style="@style/LegacySummary" android:textColor="#FFFFFF" />
+            <EditText android:id="@+id/email" style="@style/LegacyInput" android:hint="@string/email_hint" android:inputType="textEmailAddress" />
+            <EditText android:id="@+id/password" style="@style/LegacyInput" android:hint="@string/password_hint" android:inputType="textPassword" />
+            <Button android:id="@+id/loginButton" style="@style/LegacyButton" android:text="@string/login" />
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>

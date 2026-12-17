@@ -16,9 +16,6 @@ import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Log;
 
-import androidx.core.app.NotificationCompat;
-import androidx.core.app.ServiceCompat;
-import androidx.core.content.ContextCompat;
 
 import java.io.File;
 import java.io.IOException;
@@ -31,7 +28,7 @@ import java.util.concurrent.Executors;
 
 /**
  * Downloads episodes one after the other, with a progress notification. The video URL is the
- * same one playback uses (hoster link + StreamExtractor); StreamSaver writes it to a file.
+ * same one playback uses (hoster link + Extractor); StreamSaver writes it to a file.
  */
 public class DownloadService extends Service {
     private static final String TAG = "DownloadService";
@@ -43,11 +40,11 @@ public class DownloadService extends Service {
         String key, slug, series, episodeTitle;
         int season, episode, language;
         List<String> embeds; // hosters still to try
-        StreamExtractor extractor;
+        Extractor extractor;
         StreamSaver saver;
         volatile double fraction = -1; // below 0 until bytes are flowing
         Eta eta = new Eta();
-        Converter converter;
+        Conversion converter;
         File converting; // output of the running conversion
         int lastError = R.string.download_err_no_link;
     }
@@ -63,9 +60,10 @@ public class DownloadService extends Service {
 
     static void enqueue(Context c, String slug, String series, int season, int episode,
                         String episodeTitle, int language) {
-        ContextCompat.startForegroundService(c, new Intent(c, DownloadService.class)
+        Intent i = new Intent(c, DownloadService.class)
                 .putExtra("slug", slug).putExtra("series", series).putExtra("season", season)
-                .putExtra("episode", episode).putExtra("episodeTitle", episodeTitle).putExtra("language", language));
+                .putExtra("episode", episode).putExtra("episodeTitle", episodeTitle).putExtra("language", language);
+        if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i); else c.startService(i);
     }
 
     static void cancel(Context c, String key) {
@@ -91,12 +89,14 @@ public class DownloadService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
-        nm = getSystemService(NotificationManager.class);
-        nm.createNotificationChannel(new NotificationChannel(CH_PROGRESS,
-                getString(R.string.download_channel), NotificationManager.IMPORTANCE_LOW));
-        nm.createNotificationChannel(new NotificationChannel(CH_RESULT,
-                getString(R.string.download_channel_done), NotificationManager.IMPORTANCE_DEFAULT));
-        wake = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SerienStream:download");
+        nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (Build.VERSION.SDK_INT >= 26) {
+            nm.createNotificationChannel(new NotificationChannel(CH_PROGRESS,
+                    getString(R.string.download_channel), NotificationManager.IMPORTANCE_LOW));
+            nm.createNotificationChannel(new NotificationChannel(CH_RESULT,
+                    getString(R.string.download_channel_done), NotificationManager.IMPORTANCE_DEFAULT));
+        }
+        wake = ((PowerManager) getSystemService(POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SerienStream:download");
         wake.setReferenceCounted(false);
         File[] leftovers = tempDir().listFiles(); // from a run that was killed
         if (leftovers != null) for (File f : leftovers) f.delete();
@@ -131,8 +131,9 @@ public class DownloadService extends Service {
         j.key = Prefs.seenKey(j.slug, j.season, j.episode);
         if (!jobs.containsKey(j.key)) jobs.put(j.key, j);
         // every startForegroundService must be answered with startForeground
-        ServiceCompat.startForeground(this, ID_PROGRESS, progressNotification(running != null ? running : j),
-                Build.VERSION.SDK_INT >= 29 ? ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC : 0);
+        Notification n = progressNotification(running != null ? running : j);
+        if (Build.VERSION.SDK_INT >= 29) startForeground(ID_PROGRESS, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+        else startForeground(ID_PROGRESS, n);
         next();
         return START_NOT_STICKY;
     }
@@ -142,7 +143,7 @@ public class DownloadService extends Service {
         main.removeCallbacks(ticker);
         if (jobs.isEmpty()) {
             if (wake.isHeld()) wake.release();
-            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE);
+            stopForeground(true);
             stopSelf();
             return;
         }
@@ -182,13 +183,13 @@ public class DownloadService extends Service {
         String embed = j.embeds.remove(0);
         Log.i(TAG, "extracting " + embed);
         j.fraction = -1;
-        j.extractor = new StreamExtractor(this);
-        StreamExtractor ex = j.extractor;
-        ex.extract(embed, new StreamExtractor.Callback() {
+        j.extractor = App.get().platform().extractor(this);
+        Extractor ex = j.extractor;
+        ex.extract(embed, new Extractor.Callback() {
             @Override public void onStreamFound(String url) {
                 if (running != j || j.extractor != ex) return;
                 j.extractor = null;
-                transfer(j, url, PlayerActivity.refererFor(ex.getPageUrl(), embed));
+                transfer(j, url, Web.refererFor(ex.getPageUrl(), embed));
             }
 
             @Override public void onError(String message) {
@@ -202,11 +203,12 @@ public class DownloadService extends Service {
 
     private void transfer(Job j, String url, String referer) {
         Log.i(TAG, "saving " + url);
-        StreamSaver saver = j.saver = new StreamSaver(referer, PlayerActivity.UA);
+        StreamSaver saver = j.saver = new StreamSaver(referer, Web.UA, App.get().platform().maxVideoHeight(this));
         File temp = new File(tempDir(), System.nanoTime() + ".part");
         io.execute(() -> {
             try {
-                String ext = saver.save(url, temp, Mp4Muxer::mux, f -> j.fraction = f);
+                Platform platform = App.get().platform();
+                String ext = platform.finishDownload(temp, saver.save(url, temp, platform::mux, f -> j.fraction = f));
                 main.post(() -> {
                     if (running != j) { temp.delete(); return; }
                     String format = Prefs.convertTo(this);
@@ -231,8 +233,7 @@ public class DownloadService extends Service {
         j.converting = out;
         j.fraction = 0;
         j.eta = new Eta();
-        j.converter = new Converter();
-        j.converter.start(this, original, out, format, Prefs.convertKeep(this), new Converter.Callback() {
+        j.converter = App.get().platform().convert(this, original, out, format, Prefs.convertKeep(this), new Conversion.Callback() {
             @Override public void onProgress(double fraction) {
                 j.fraction = fraction;
             }
@@ -287,11 +288,7 @@ public class DownloadService extends Service {
         Log.i(TAG, j.key + ": " + text);
         jobs.remove(j.key);
         running = null;
-        nm.notify(j.key, ID_RESULT, new NotificationCompat.Builder(this, CH_RESULT)
-                .setSmallIcon(android.R.drawable.stat_sys_download_done)
-                .setContentTitle(title(j)).setContentText(text)
-                .setStyle(new NotificationCompat.BigTextStyle().bigText(text))
-                .setContentIntent(openApp()).setAutoCancel(true).build());
+        nm.notify(j.key, ID_RESULT, resultNotification(title(j), text));
         next();
     }
 
@@ -309,20 +306,60 @@ public class DownloadService extends Service {
                 new Intent(this, DownloadService.class).setAction(ACTION_CANCEL).putExtra("key", j.key),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         int waiting = jobs.size() - 1;
-        return new NotificationCompat.Builder(this, CH_PROGRESS)
-                .setSmallIcon(android.R.drawable.stat_sys_download)
+        String sub = waiting > 0 ? getString(R.string.download_queued, waiting) : null;
+        int icon = android.R.drawable.stat_sys_download;
+        if (Build.VERSION.SDK_INT < 11) {
+            return GingerbreadNotification.make(this, icon, title(j), sub == null ? text : text + " · " + sub, openApp(), true);
+        }
+        Notification.Builder b = builder(CH_PROGRESS)
+                .setSmallIcon(icon)
                 .setContentTitle(title(j)).setContentText(text)
-                .setSubText(waiting > 0 ? getString(R.string.download_queued, waiting) : null)
-                .setProgress(100, Math.max(0, percent), percent < 0)
                 .setOngoing(true).setOnlyAlertOnce(true)
-                .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-                .setContentIntent(openApp())
-                .addAction(0, getString(R.string.download_cancel_action), cancel)
-                .build();
+                .setContentIntent(openApp());
+        if (Build.VERSION.SDK_INT >= 14) b.setProgress(100, Math.max(0, percent), percent < 0);
+        if (Build.VERSION.SDK_INT >= 16) b.setSubText(sub).addAction(0, getString(R.string.download_cancel_action), cancel);
+        else if (sub != null) b.setContentInfo(sub);
+        if (Build.VERSION.SDK_INT >= 31) b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
+        return Build.VERSION.SDK_INT >= 16 ? b.build() : b.getNotification();
+    }
+
+    private Notification resultNotification(String title, String text) {
+        int icon = android.R.drawable.stat_sys_download_done;
+        if (Build.VERSION.SDK_INT < 11) return GingerbreadNotification.make(this, icon, title, text, openApp(), false);
+        Notification.Builder b = builder(CH_RESULT)
+                .setSmallIcon(icon).setContentTitle(title).setContentText(text)
+                .setContentIntent(openApp()).setAutoCancel(true);
+        if (Build.VERSION.SDK_INT < 16) return b.getNotification();
+        return b.setStyle(new Notification.BigTextStyle().bigText(text)).build();
+    }
+
+    @android.annotation.TargetApi(11)
+    private Notification.Builder builder(String channel) {
+        if (Build.VERSION.SDK_INT >= 26) return new Notification.Builder(this, channel);
+        Notification.Builder b = new Notification.Builder(this);
+        // without channels: what IMPORTANCE_LOW means
+        if (Build.VERSION.SDK_INT >= 16 && channel.equals(CH_PROGRESS)) b.setPriority(Notification.PRIORITY_LOW);
+        return b;
+    }
+
+    /** Android 2.3 has no Notification.Builder, and the method it has instead is gone from the SDK. */
+    private static final class GingerbreadNotification {
+        static Notification make(Context c, int icon, String title, String text, PendingIntent open, boolean ongoing) {
+            Notification n = new Notification(icon, title, System.currentTimeMillis());
+            n.flags = ongoing ? Notification.FLAG_ONGOING_EVENT | Notification.FLAG_ONLY_ALERT_ONCE : Notification.FLAG_AUTO_CANCEL;
+            try {
+                Notification.class.getMethod("setLatestEventInfo", Context.class, CharSequence.class, CharSequence.class, PendingIntent.class)
+                        .invoke(n, c, title, text, open);
+            } catch (Exception e) {
+                Log.w(TAG, "no notification text", e);
+            }
+            return n;
+        }
     }
 
     private PendingIntent openApp() {
-        return PendingIntent.getActivity(this, 0, getPackageManager().getLaunchIntentForPackage(getPackageName()),
+        return PendingIntent.getActivity(this, 0, new Intent(this, App.get().platform().mainActivity())
+                        .setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 PendingIntent.FLAG_IMMUTABLE);
     }
 

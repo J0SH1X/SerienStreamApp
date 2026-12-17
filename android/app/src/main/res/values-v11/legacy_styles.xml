@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="LegacyTheme" parent="android:Theme.Holo.NoActionBar">
+        <item name="android:windowBackground">@color/legacy_background</item>
+    </style>
+    <style name="LegacyPlayerTheme" parent="android:Theme.Holo.NoActionBar.Fullscreen">
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+</resources>

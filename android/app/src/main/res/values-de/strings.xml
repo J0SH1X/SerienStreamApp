@@ -102,4 +102,9 @@
     <string name="download_converting">Konvertiere · %1$s</string>
     <string name="download_done_not_converted">Heruntergeladen (Konvertierung fehlgeschlagen, Original behalten)</string>
     <string name="download_done_not_smaller">Heruntergeladen (Konvertierung hätte nichts gespart, Original behalten)</string>
+    <string name="legacy_no_hls">Dieser Stream braucht Android 3 oder neuer. Herunterladen geht.</string>
+    <string name="legacy_hoster_unsupported">Dieser Hoster geht auf dieser Android-Version nicht</string>
+    <string name="legacy_player_internal">Interner Player</string>
+    <string name="legacy_brightness">Helligkeit %1$d %%</string>
+    <string name="legacy_volume">Lautstärke %1$d %%</string>
 </resources>

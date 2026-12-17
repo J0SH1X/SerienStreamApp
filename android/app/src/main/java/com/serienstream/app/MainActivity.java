@@ -20,6 +20,8 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.SearchView;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
@@ -41,6 +43,7 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+@androidx.annotation.RequiresApi(21)
 public class MainActivity extends AppCompatActivity {
 
     private enum Screen { LIST, SERIES, HOSTERS }
@@ -186,7 +189,7 @@ public class MainActivity extends AppCompatActivity {
 
         show(Screen.LIST);
         loadSeries();
-        Updater.offerIfAvailable(this);
+        UpdateUi.offerIfAvailable(this);
 
         String slug = getIntent().getStringExtra("slug");
         if (savedInstanceState == null && SerienStreamApi.isValidSlug(slug)) {
@@ -303,7 +306,7 @@ public class MainActivity extends AppCompatActivity {
             episodesList.getAdapter().notifyDataSetChanged();
         Sync.setOnChanged(this::onSynced);
         Sync.request();
-        Updater.resume(this); // back from allowing "install unknown apps"
+        UpdateUi.resume(this); // back from allowing "install unknown apps"
         mainHandler.removeCallbacks(downloadTicker);
         mainHandler.post(downloadTicker);
     }
@@ -328,7 +331,7 @@ public class MainActivity extends AppCompatActivity {
         super.onPause();
         Sync.setOnChanged(null);
         mainHandler.removeCallbacks(downloadTicker);
-        HomeRow.update(this); // leaving for the player or the home screen
+        App.get().platform().updateHomeRow(this); // leaving for the player or the home screen
     }
 
     /** Another device changed something: redraw without losing the scroll position or focus. */
@@ -585,7 +588,7 @@ public class MainActivity extends AppCompatActivity {
             chip.setTextColor(0xFFFFFFFF);
             chip.setChipStrokeWidth(0f);
             chip.setTag(s);
-            chip.setForeground(androidx.core.content.ContextCompat.getDrawable(this, R.drawable.focus_ring));
+            if (android.os.Build.VERSION.SDK_INT >= 23) chip.setForeground(androidx.core.content.ContextCompat.getDrawable(this, R.drawable.focus_ring));
             seasonChips.addView(chip);
         }
         seasonChips.setOnCheckedStateChangeListener((group, ids) -> {
@@ -718,14 +721,14 @@ public class MainActivity extends AppCompatActivity {
     private void startDownload(String slug, int season, SerienStreamApi.EpisodeItem ep) {
         String write = android.Manifest.permission.WRITE_EXTERNAL_STORAGE;
         if (android.os.Build.VERSION.SDK_INT < 29
-                && checkSelfPermission(write) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{write}, 1); // the user taps download again after allowing it
+                && ContextCompat.checkSelfPermission(this, write) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this, new String[]{write}, 1); // the user taps download again after allowing it
             return;
         }
         String notify = android.Manifest.permission.POST_NOTIFICATIONS;
         if (android.os.Build.VERSION.SDK_INT >= 33
-                && checkSelfPermission(notify) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{notify}, 2); // the download runs either way
+                && ContextCompat.checkSelfPermission(this, notify) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this, new String[]{notify}, 2); // the download runs either way
         }
         DownloadService.enqueue(this, slug, currentTitle != null ? currentTitle : slug,
                 season, ep.number, episodeTitle(ep, german), preferredLanguageId());

@@ -20,6 +20,7 @@ import com.google.android.material.textfield.TextInputEditText;
 
 import java.util.concurrent.Executors;
 
+@androidx.annotation.RequiresApi(21)
 public class SettingsActivity extends AppCompatActivity {
 
     private TextInputEditText syncUrlInput, syncProfileInput;
@@ -129,7 +130,7 @@ public class SettingsActivity extends AppCompatActivity {
         updateButton.setText(getString(R.string.update_check, Updater.installedVersion(this)));
         updateButton.setOnClickListener(v -> {
             saveSync(); // a just-typed server address counts
-            Updater.checkNow(this);
+            UpdateUi.checkNow(this);
         });
 
         loginButton.setOnClickListener(v -> {

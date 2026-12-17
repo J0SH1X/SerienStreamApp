@@ -8,7 +8,9 @@ android {
 
     defaultConfig {
         applicationId "com.serienstream.app"
-        minSdk 26
+        // 2.3. API 21+ gets the AndroidX UI; older versions the framework-only Legacy* classes (see below)
+        minSdk 9
+        multiDexEnabled true
         targetSdk 36
         versionCode Integer.parseInt((project.findProperty('appVersionCode') ?: '2').toString())
         versionName (project.findProperty('appVersion') ?: '1.2.1').toString()
@@ -33,6 +35,10 @@ android {
         }
     }
 
+    lint {
+        disable 'RtlCompat' // start/end attributes are only used in layouts for Android 5+
+    }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
@@ -41,15 +47,53 @@ android {
 
 dependencies {
     testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303' // android.jar only has stubs of it
     implementation 'androidx.appcompat:appcompat:1.7.0'
     implementation 'com.google.android.material:material:1.12.0'
     implementation 'androidx.recyclerview:recyclerview:1.3.2'
-    implementation 'org.jsoup:jsoup:1.18.1'
-    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
-    implementation 'com.squareup.okhttp3:okhttp-dnsoverhttps:4.12.0'
+    // the newest versions that still run on Android 2.3 - 4.4; both UIs share them
+    implementation 'org.jsoup:jsoup:1.15.4'
+    implementation 'com.squareup.okhttp3:okhttp:3.12.13'
+    implementation 'com.squareup.okhttp3:okhttp-dnsoverhttps:3.12.13'
     implementation 'com.google.code.gson:gson:2.11.0'
     implementation 'androidx.media3:media3-exoplayer:1.4.1'
     implementation 'androidx.media3:media3-exoplayer-hls:1.4.1'
     implementation 'androidx.media3:media3-ui:1.4.1'
     implementation 'androidx.media3:media3-transformer:1.4.1'
+}
+
+// Before Android 5 only classes.dex is loaded (we never call MultiDex.install). It gets exactly the
+// legacy app and what that reaches; the AndroidX/media3 UI goes into classes2.dex and up. That keeps it
+// small enough for Android 2.3, and nothing in it can touch a library that needs a newer system.
+// The Android plugin has no setting for this (it always adds every activity of the manifest to
+// classes.dex, and fills it up in release builds), so its merged dex files are split again here.
+def legacyMainDex = layout.projectDirectory.file('legacy-main-dex.pro').asFile
+tasks.withType(com.android.build.gradle.internal.tasks.DexMergingTask).configureEach {
+    inputs.file(legacyMainDex)
+    doLast {
+        def dir = outputDir.get().asFile
+        def list = new File(temporaryDir, 'main-dex-list.txt')
+        def split = { Closure mainDex ->
+            def out = new File(temporaryDir, 'split')
+            out.deleteDir()
+            out.mkdirs()
+            def command = com.android.tools.r8.D8Command.builder()
+                    .addProgramFiles(dir.listFiles().findAll { it.name.endsWith('.dex') }.collect { it.toPath() })
+                    .addLibraryFiles(android.bootClasspath.collect { it.toPath() })
+                    .setMinApiLevel(android.defaultConfig.minSdk)
+                    .setDisableDesugaring(true) // already done
+                    .setMode(com.android.tools.r8.CompilationMode.DEBUG) // = nothing extra in classes.dex
+                    .setOutput(out.toPath(), com.android.tools.r8.OutputMode.DexIndexed)
+            mainDex(command)
+            com.android.tools.r8.D8.run(command.build())
+            return out
+        }
+        // D8 finds what the legacy app reaches, but also adds every class with certain annotations.
+        // Its synthetic helpers are shared, so one that we need may carry the name of any class.
+        split { it.addMainDexRulesFiles(legacyMainDex.toPath()).setMainDexListOutputPath(list.toPath()) }
+        list.text = list.readLines().findAll { it =~ '^(com/serienstream/app|okhttp3|okio|org/jsoup)/|ExternalSynthetic(Backport|ApiModelOutline|ThrowCCE|ServiceLoad)' }.join('\n') + '\n'
+        def result = split { it.addMainDexListFiles(list.toPath()) }
+        dir.listFiles().each { it.delete() }
+        result.listFiles().each { it.renameTo(new File(dir, it.name)) }
+    }
 }

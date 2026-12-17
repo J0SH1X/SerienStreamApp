@@ -12,7 +12,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
+import java.nio.charset.Charset;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -23,6 +23,7 @@ import java.util.regex.Pattern;
  * Local to the device, never synced.
  */
 final class Downloads {
+    private static final Charset UTF_8 = Charset.forName("UTF-8"); // StandardCharsets needs Android 4.4
     private Downloads() {}
 
     static final int NONE = -1, DONE = 101; // anything in between is the progress in percent
@@ -115,7 +116,7 @@ final class Downloads {
     static String clean(String in, int maxBytes) {
         if (in == null) return "";
         String s = in.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", " ").replaceAll("[\\s\\p{Z}-]+", "-"); // no spaces in names, and "A - B" becomes A-B
-        while (s.getBytes(StandardCharsets.UTF_8).length > maxBytes) s = s.substring(0, s.offsetByCodePoints(s.length(), -1));
+        while (s.getBytes(UTF_8).length > maxBytes) s = s.substring(0, s.offsetByCodePoints(s.length(), -1));
         return s.replaceAll("^[.-]+|[.-]+$", "");
     }
 

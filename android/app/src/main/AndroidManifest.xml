@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- These need a newer Android than our minSdk, but are only loaded on 5.0 and up (see build.gradle). -->
+    <uses-sdk tools:overrideLibrary="androidx.customview.poolingcontainer,androidx.activity,androidx.annotation.experimental,androidx.appcompat,androidx.appcompat.resources,androidx.arch.core,androidx.arch.core.runtime,androidx.cardview,androidx.constraintlayout.widget,androidx.coordinatorlayout,androidx.core,androidx.core.ktx,androidx.cursoradapter,androidx.customview,androidx.documentfile,androidx.drawerlayout,androidx.dynamicanimation,androidx.emoji2,androidx.emoji2.viewsintegration,androidx.exifinterface,androidx.fragment,androidx.interpolator,androidx.legacy.coreutils,androidx.lifecycle.livedata,androidx.lifecycle.livedata.core,androidx.lifecycle.process,androidx.lifecycle.runtime,androidx.lifecycle.viewmodel,androidx.lifecycle.viewmodel.savedstate,androidx.loader,androidx.localbroadcastmanager,androidx.media,androidx.print,androidx.profileinstaller,androidx.recyclerview,androidx.savedstate,androidx.startup,androidx.tracing,androidx.transition,androidx.vectordrawable,androidx.vectordrawable.animated,androidx.versionedparcelable,androidx.viewpager,androidx.viewpager2,com.google.android.material,androidx.media3.common,androidx.media3.container,androidx.media3.database,androidx.media3.datasource,androidx.media3.decoder,androidx.media3.effect,androidx.media3.exoplayer,androidx.media3.exoplayer.hls,androidx.media3.extractor,androidx.media3.muxer,androidx.media3.transformer,androidx.media3.ui" />
 
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- "Continue watching" row on the TV home screen, refreshed in the background -->
@@ -33,6 +37,8 @@
 
         <activity
             android:name=".MainActivity"
+            tools:targetApi="21"
+            android:enabled="@bool/modern_ui"
             android:exported="true"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:windowSoftInputMode="adjustResize">
@@ -45,11 +51,15 @@
 
         <service
             android:name=".HomeRowJob"
+            tools:targetApi="26"
+            android:enabled="@bool/tv_home_row"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <receiver
             android:name=".UpdateReceiver"
+            tools:targetApi="21"
+            android:enabled="@bool/modern_ui"
             android:exported="false" />
 
         <service
@@ -59,22 +69,73 @@
 
         <activity
             android:name=".SettingsActivity"
+            tools:targetApi="21"
+            android:enabled="@bool/modern_ui"
             android:exported="false" />
 
         <provider
             android:name=".PosterProvider"
+            android:enabled="@bool/tv_home_row"
             android:authorities="com.serienstream.app.poster"
             android:exported="true"
             android:grantUriPermissions="true" />
 
         <activity
             android:name=".PlayerActivity"
+            tools:targetApi="21"
+            android:enabled="@bool/modern_ui"
             android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
             android:supportsPictureInPicture="true"
             android:resizeableActivity="true"
             android:screenOrientation="unspecified"
             android:theme="@style/PlayerTheme" />
+
+        <!-- Android 2.3 - 4.4: framework widgets and MediaPlayer only -->
+        <activity
+            android:name=".LegacyMainActivity"
+            android:enabled="@bool/legacy_ui"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:theme="@style/LegacyTheme"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".LegacySettingsActivity"
+            android:enabled="@bool/legacy_ui"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:theme="@style/LegacyTheme" />
+
+        <activity
+            android:name=".LegacyPlayerActivity"
+            android:enabled="@bool/legacy_ui"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:screenOrientation="sensorLandscape"
+            android:theme="@style/LegacyPlayerTheme" />
+
+        <!-- library components from classes2.dex: must not be started where that is not loaded -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="com.serienstream.app.androidx-startup"
+            android:enabled="@bool/modern_ui"
+            android:exported="false"
+            tools:ignore="MissingClass"
+            tools:node="merge" />
+        <receiver
+            android:name="androidx.profileinstaller.ProfileInstallReceiver"
+            android:enabled="@bool/modern_ui"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            tools:replace="android:enabled"
+            tools:ignore="MissingClass"
+            tools:node="merge" />
 
     </application>
 </manifest>

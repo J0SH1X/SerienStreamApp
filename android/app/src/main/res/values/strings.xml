@@ -102,4 +102,9 @@
     <string name="download_converting">Converting · %1$s</string>
     <string name="download_done_not_converted">Downloaded (conversion failed, kept the original)</string>
     <string name="download_done_not_smaller">Downloaded (converting did not make it smaller, kept the original)</string>
+    <string name="legacy_no_hls">This stream needs Android 3 or newer. Downloading the episode works.</string>
+    <string name="legacy_hoster_unsupported">This hoster does not work on this Android version</string>
+    <string name="legacy_player_internal">Internal player</string>
+    <string name="legacy_brightness">Brightness %1$d %%</string>
+    <string name="legacy_volume">Volume %1$d %%</string>
 </resources>

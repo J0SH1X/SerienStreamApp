@@ -26,14 +26,9 @@ import java.util.List;
 
 /** Re-encodes a downloaded episode with one of the device's hardware video encoders. Main thread only. */
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
-final class Converter {
+@androidx.annotation.RequiresApi(21)
+final class Converter implements Conversion {
     private static final String TAG = "Converter";
-
-    interface Callback {
-        void onProgress(double fraction);
-        /** ok is false if the conversion failed; out must not be used then. */
-        void onDone(boolean ok);
-    }
 
     /** The formats worth offering: the ones this device can encode in hardware. Best first. */
     static List<String> available() {
@@ -137,7 +132,8 @@ final class Converter {
         if (cb != null) cb.onDone(ok);
     }
 
-    void cancel() {
+    @Override
+    public void cancel() {
         main.removeCallbacks(poll);
         callback = null;
         if (transformer != null) transformer.cancel();

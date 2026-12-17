@@ -63,4 +63,25 @@ public class StreamSaverTest {
     @Test(expected = IOException.class) public void refusesLivePlaylists() throws Exception {
         StreamSaver.parse("#EXTM3U\n#EXTINF:4,\nseg0.ts\n", URL);
     }
+
+    @Test public void variantThatFitsTheDevice() {
+        String master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080\nfhd.m3u8\n"
+                + "#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720\nhd.m3u8\n";
+        assertEquals("https://cdn.example/a/fhd.m3u8", StreamSaver.bestVariant(master, URL, 1080).video);
+        assertEquals("https://cdn.example/a/hd.m3u8", StreamSaver.bestVariant(master, URL, 720).video);
+        assertEquals("https://cdn.example/a/hd.m3u8", StreamSaver.bestVariant(master, URL, 480).video); // nothing fits
+    }
+
+    @Test public void soundGoesWithItsPicture() throws Exception {
+        StreamSaver.Playlist p = StreamSaver.parse("#EXTM3U\n#EXTINF:10,\nv0\n#EXTINF:10,\nv1\n#EXT-X-ENDLIST", URL);
+        p.audio = StreamSaver.parse("#EXTM3U\n#EXTINF:5.1,\na0\n#EXTINF:5.1,\na1\n#EXTINF:5.1,\na2\n#EXTINF:4.7,\na3\n#EXTINF:1,\na4\n#EXT-X-ENDLIST", URL);
+        assertEquals(2, StreamSaver.soundFor(p, 0).size());
+        assertEquals(3, StreamSaver.soundFor(p, 1).size());
+    }
+
+    @Test public void placesToSeekTo() throws Exception {
+        StreamSaver.Playlist p = StreamSaver.parse("#EXTM3U\n#EXTINF:4.4,\na\n#EXTINF:4.4,\nb\n#EXT-X-ENDLIST", URL);
+        assertArrayEquals(new int[]{0, 4400, 8800}, LocalProxy.starts(p));
+        assertEquals("http://127.0.0.1:1/abc/7.ts", LocalProxy.from("http://127.0.0.1:1/abc/0.ts", 7));
+    }
 }

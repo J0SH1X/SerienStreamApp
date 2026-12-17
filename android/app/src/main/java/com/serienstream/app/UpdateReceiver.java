@@ -7,6 +7,7 @@ import android.content.pm.PackageInstaller;
 import android.widget.Toast;
 
 /** Status of an update handed to the system installer (see Updater). */
+@androidx.annotation.RequiresApi(21)
 public class UpdateReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context c, Intent intent) {

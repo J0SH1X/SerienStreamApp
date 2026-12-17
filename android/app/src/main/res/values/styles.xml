@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <style name="AppTheme" parent="Theme.Material3.Dark.NoActionBar">
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <style name="AppTheme" tools:targetApi="21" parent="Theme.Material3.Dark.NoActionBar">
         <item name="colorPrimary">#FF6B35</item>
         <item name="colorPrimaryContainer">#FF6B35</item>
         <item name="colorOnPrimary">#FFFFFF</item>
@@ -11,7 +11,7 @@
         <item name="android:navigationBarColor">#0A0A0A</item>
     </style>
 
-    <style name="PlayerTheme" parent="Theme.Material3.Dark.NoActionBar">
+    <style name="PlayerTheme" tools:targetApi="21" parent="Theme.Material3.Dark.NoActionBar">
         <item name="android:windowFullscreen">true</item>
         <item name="android:windowBackground">#000000</item>
         <item name="android:statusBarColor">#00000000</item>

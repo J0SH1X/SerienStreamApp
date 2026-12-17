@@ -1,9 +1,7 @@
 package com.serienstream.app;
 
 import android.app.Application;
-
-import androidx.appcompat.app.AppCompatDelegate;
-import androidx.core.os.LocaleListCompat;
+import android.content.res.Configuration;
 
 import java.util.concurrent.Executors;
 
@@ -11,16 +9,17 @@ public class App extends Application {
 
     private static App instance;
     private final SerienStreamApi api = new SerienStreamApi();
+    private final Platform platform = Platform.create();
 
     public static App get() { return instance; }
     public SerienStreamApi getApi() { return api; }
+    Platform platform() { return platform; }
 
     @Override
     public void onCreate() {
         super.onCreate();
         instance = this;
-        if (Tv.is(this)) HomeRowJob.schedule(this);
-        AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(Prefs.lang(this)));
+        platform.onAppCreated(this);
 
         if (Prefs.hasCredentials(this)) {
             Executors.newSingleThreadExecutor().execute(() -> {
@@ -29,5 +28,12 @@ public class App extends Application {
                 } catch (Exception ignored) {}
             });
         }
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration c) {
+        super.onConfigurationChanged(c);
+        // before Android 5 nothing else keeps the language chosen in the app
+        if (platform instanceof LegacyPlatform) LegacyPlatform.applyLocale(this);
     }
 }

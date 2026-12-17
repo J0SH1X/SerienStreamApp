@@ -7,7 +7,7 @@ import java.io.InputStream;
 import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.net.URI;
-import java.nio.charset.StandardCharsets;
+import java.nio.charset.Charset;
 import java.security.GeneralSecurityException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -34,6 +34,7 @@ import okhttp3.Response;
 
 /** Saves a stream URL (a plain video file, or HLS) into one local file. Blocking, no Android classes. */
 final class StreamSaver {
+    private static final Charset UTF_8 = Charset.forName("UTF-8"); // StandardCharsets needs Android 4.4
 
     interface Muxer {
         void mux(File video, File audio, File out) throws IOException;
@@ -51,9 +52,13 @@ final class StreamSaver {
     private final String referer, userAgent;
     private volatile boolean cancelled;
 
-    StreamSaver(String referer, String userAgent) {
+    private final int maxHeight;
+
+    /** maxHeight: of several sizes, take the best one that is not taller than this. */
+    StreamSaver(String referer, String userAgent, int maxHeight) {
         this.referer = referer;
         this.userAgent = userAgent;
+        this.maxHeight = maxHeight;
     }
 
     void cancel() {
@@ -73,7 +78,7 @@ final class StreamSaver {
             return Downloads.extensionOf(url);
         }
         String text = text(url);
-        Variant variant = bestVariant(text, url);
+        Variant variant = bestVariant(text, url, maxHeight);
         if (variant == null) return savePlaylist(parse(text, url), out, progress);
 
         Playlist video = parse(text(variant.video), variant.video);
@@ -95,8 +100,17 @@ final class StreamSaver {
         }
     }
 
-    private String text(String url) throws IOException {
-        return new String(bytes(url), StandardCharsets.UTF_8);
+    /** The media playlist for a player that only knows transport streams; see playableSegment. */
+    Playlist playableHere(String url) throws IOException {
+        String text = text(url);
+        Variant variant = bestVariant(text, url, maxHeight);
+        Playlist p = variant == null ? parse(text, url) : parse(text(variant.video), variant.video);
+        if (variant != null && variant.audio != null) p.audio = parse(text(variant.audio), variant.audio);
+        return p;
+    }
+
+    String text(String url) throws IOException {
+        return new String(bytes(url), UTF_8);
     }
 
     private String savePlaylist(Playlist p, File out, Progress progress) throws IOException {
@@ -134,19 +148,12 @@ final class StreamSaver {
     private void saveSegments(Playlist p, OutputStream os, Progress progress) throws IOException {
         ExecutorService pool = Executors.newFixedThreadPool(PARALLEL);
         Deque<Future<byte[]>> window = new ArrayDeque<>();
-        Map<String, byte[]> keys = new HashMap<>();
         try {
             int next = 0, done = 0, count = p.segments.size();
             while (done < count) {
                 while (next < count && window.size() < PARALLEL * 2) {
                     Segment s = p.segments.get(next++);
-                    byte[] key = null;
-                    if (s.keyUrl != null) {
-                        key = keys.get(s.keyUrl);
-                        if (key == null) keys.put(s.keyUrl, key = bytes(s.keyUrl));
-                    }
-                    byte[] k = key;
-                    window.add(pool.submit(() -> k == null ? bytes(s.url) : decrypt(bytes(s.url), k, s.iv)));
+                    window.add(pool.submit(() -> segment(s)));
                 }
                 os.write(window.remove().get());
                 progress.at(++done / (double) count);
@@ -160,13 +167,67 @@ final class StreamSaver {
         }
     }
 
-    private Call call(String url) {
+    /** Segment n as a transport stream, with the sound that belongs to it. */
+    byte[] playableSegment(Playlist p, int n) throws IOException {
+        Segment video = p.segments.get(n);
+        if (p.audio == null && p.init == null) return segment(video);
+        SampleReader picture = reader(p, java.util.Collections.singletonList(video)), sound = null;
+        if (p.audio != null) {
+            List<Segment> l = soundFor(p, n);
+            if (!l.isEmpty()) sound = reader(p.audio, l);
+        }
+        return TsWriter.segment(picture, sound);
+    }
+
+    private SampleReader reader(Playlist p, List<Segment> segments) throws IOException {
+        java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+        if (p.init != null) b.write(once(p.init));
+        for (Segment s : segments) b.write(segment(s));
+        return SampleReader.open(new java.io.ByteArrayInputStream(b.toByteArray()));
+    }
+
+    /** The audio segments whose middle is in video segment n. Usually that is number n, but nothing says so. */
+    static List<Segment> soundFor(Playlist p, int n) {
+        double from = 0, at = 0;
+        for (int i = 0; i < n; i++) from += p.segments.get(i).seconds;
+        double to = from + p.segments.get(n).seconds;
+        boolean first = n == 0, last = n == p.segments.size() - 1;
+        List<Segment> out = new ArrayList<>();
+        for (Segment s : p.audio.segments) {
+            double middle = at + s.seconds / 2; // not the start: the two are cut at slightly different times
+            if ((middle >= from || first) && (middle < to || last)) out.add(s);
+            at += s.seconds;
+        }
+        return out;
+    }
+
+    private final Map<String, byte[]> loaded = new HashMap<>();
+
+    /** Something small that many segments need: a key or an init segment. */
+    private byte[] once(String url) throws IOException {
+        synchronized (loaded) { // not "this": cancel() needs that lock while this is loading
+            byte[] b = loaded.get(url);
+            if (b == null) loaded.put(url, b = bytes(url));
+            return b;
+        }
+    }
+
+    /** One segment, decrypted. */
+    byte[] segment(Segment s) throws IOException {
+        return s.keyUrl == null ? bytes(s.url) : decrypt(bytes(s.url), once(s.keyUrl), s.iv);
+    }
+
+    Call call(String url) { return call(url, null); }
+
+    /** range: the value of a Range header, or null. */
+    Call call(String url, String range) {
         Request.Builder b = new Request.Builder().url(url).header("User-Agent", userAgent);
+        if (range != null) b.header("Range", range).header("Accept-Encoding", "identity");
         if (referer != null) b.header("Referer", referer).header("Origin", referer.replaceAll("/$", ""));
         return http.newCall(b.build());
     }
 
-    private byte[] bytes(String url) throws IOException {
+    byte[] bytes(String url) throws IOException {
         IOException last = null;
         for (int i = 0; i < TRIES; i++) {
             if (cancelled) throw new InterruptedIOException("cancelled");
@@ -199,11 +260,13 @@ final class StreamSaver {
 
     static final class Segment {
         String url, keyUrl;
+        double seconds;
         byte[] iv;
     }
 
     static final class Playlist {
         String init;
+        Playlist audio; // the sound, if it is separate
         final List<Segment> segments = new ArrayList<>();
     }
 
@@ -222,8 +285,12 @@ final class StreamSaver {
     }
 
     /** The highest bandwidth variant of a master playlist, or null if this already is a media playlist. */
-    static Variant bestVariant(String text, String url) {
+    static Variant bestVariant(String text, String url) { return bestVariant(text, url, Integer.MAX_VALUE); }
+
+    /** The same, among the variants up to maxHeight; if all are taller, the smallest one. */
+    static Variant bestVariant(String text, String url, int maxHeight) {
         Variant best = null;
+        int bestHeight = 0;
         String group = null, bestGroup = null, info = null;
         Map<String, String> audio = new HashMap<>(); // group -> playlist, the default rendition if marked
         long bestRate = -1;
@@ -238,8 +305,12 @@ final class StreamSaver {
                 String b = attr(info, "BANDWIDTH");
                 long rate = b == null ? 0 : Long.parseLong(b);
                 group = attr(info, "AUDIO");
-                if (rate > bestRate) {
+                String size = attr(info, "RESOLUTION");
+                int height = size == null || !size.matches("\\d+x\\d+") ? 0 : Integer.parseInt(size.substring(size.indexOf('x') + 1));
+                boolean fits = height <= maxHeight, bestFits = bestHeight <= maxHeight;
+                if (best == null || (fits && !bestFits) || (fits == bestFits && (fits ? rate > bestRate : height < bestHeight))) {
                     bestRate = rate;
+                    bestHeight = height;
                     bestGroup = group;
                     best = new Variant();
                     best.video = resolve(url, line);
@@ -257,10 +328,17 @@ final class StreamSaver {
         Playlist p = new Playlist();
         long sequence = 0;
         String keyUrl = null, keyIv = null;
+        double seconds = 0;
         for (String raw : text.split("\\r?\\n")) {
             String line = raw.trim();
             if (line.startsWith("#EXT-X-MEDIA-SEQUENCE:")) {
                 sequence = Long.parseLong(line.substring(line.indexOf(':') + 1).trim());
+            } else if (line.startsWith("#EXTINF:")) {
+                try {
+                    seconds = Double.parseDouble(line.substring(8).split(",", 2)[0].trim());
+                } catch (NumberFormatException e) {
+                    seconds = 0;
+                }
             } else if (line.startsWith("#EXT-X-BYTERANGE")) {
                 throw new IOException("byte range playlists are not supported");
             } else if (line.startsWith("#EXT-X-MAP:")) {
@@ -279,6 +357,7 @@ final class StreamSaver {
             } else if (!line.isEmpty() && !line.startsWith("#")) {
                 Segment s = new Segment();
                 s.url = resolve(url, line);
+                s.seconds = seconds;
                 if (keyUrl != null) {
                     s.keyUrl = keyUrl;
                     s.iv = iv(keyIv, sequence);

@@ -8,6 +8,7 @@ import android.content.ComponentName;
 import android.content.Context;
 
 /** Every 15 minutes (the Android minimum): fetch what other devices watched and refresh the home row. */
+@androidx.annotation.RequiresApi(26)
 public class HomeRowJob extends JobService {
     private static final int ID = 1;
 

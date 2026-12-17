@@ -21,6 +21,7 @@ import java.util.concurrent.Executors;
  * Puts the recently watched series into the "Continue watching" row of the TV's
  * own launcher, through Android's Watch Next table. Does nothing on phones.
  */
+@androidx.annotation.RequiresApi(26)
 public final class HomeRow {
     private HomeRow() {}
 

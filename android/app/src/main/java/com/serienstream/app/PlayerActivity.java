@@ -37,6 +37,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
+@androidx.annotation.RequiresApi(21)
 public class PlayerActivity extends AppCompatActivity {
 
     public static final String EXTRA_ENDED = "ended";
@@ -46,9 +47,7 @@ public class PlayerActivity extends AppCompatActivity {
     private static final String EXTRA_SEASON = "season";
     private static final String EXTRA_EPISODE = "episode";
     private static final String EXTRA_START = "start_ms";
-    static final String UA = "Mozilla/5.0 (Linux; Android 14; SM-S926B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
-    private static final String FALLBACK_REFERER = "https://arianathankspecial.com/";
-    private String referer = FALLBACK_REFERER;
+    private String referer = Web.FALLBACK_REFERER;
 
     private ExoPlayer player;
     private PlayerView playerView;
@@ -259,11 +258,11 @@ public class PlayerActivity extends AppCompatActivity {
         }
         usedCachedStream = false;
         extractor = new StreamExtractor(this);
-        extractor.extract(embedUrls.get(attempt), new StreamExtractor.Callback() {
+        extractor.extract(embedUrls.get(attempt), new Extractor.Callback() {
             @Override
             public void onStreamFound(String url) {
                 if (isFinishing() || isDestroyed()) return;
-                referer = refererFor(extractor != null ? extractor.getPageUrl() : null, embedUrls.get(attempt));
+                referer = Web.refererFor(extractor != null ? extractor.getPageUrl() : null, embedUrls.get(attempt));
                 if (external) {
                     offerExternal(url);
                 } else {
@@ -277,16 +276,6 @@ public class PlayerActivity extends AppCompatActivity {
                 failAttempt(message);
             }
         });
-    }
-
-    static String refererFor(String pageUrl, String embedUrl) {
-        for (String u : new String[]{pageUrl, embedUrl}) {
-            try {
-                Uri p = Uri.parse(u);
-                if (p.getScheme() != null && p.getHost() != null) return p.getScheme() + "://" + p.getHost() + "/";
-            } catch (Exception ignored) {}
-        }
-        return FALLBACK_REFERER;
     }
 
     private void failAttempt(String message) {
@@ -320,7 +309,7 @@ public class PlayerActivity extends AppCompatActivity {
 
         DefaultHttpDataSource.Factory dataSourceFactory = new DefaultHttpDataSource.Factory()
                 .setDefaultRequestProperties(headers)
-                .setUserAgent(UA)
+                .setUserAgent(Web.UA)
                 .setConnectTimeoutMs(15000)
                 .setReadTimeoutMs(15000);
 
@@ -424,7 +413,7 @@ public class PlayerActivity extends AppCompatActivity {
         Intent intent = new Intent(Intent.ACTION_VIEW);
         intent.setDataAndType(Uri.parse(streamUrl), "video/*");
         intent.putExtra("title", title);
-        intent.putExtra("headers", new String[]{"Referer", referer, "User-Agent", UA});
+        intent.putExtra("headers", new String[]{"Referer", referer, "User-Agent", Web.UA});
         try {
             startActivity(Intent.createChooser(intent, getString(R.string.player_external)));
         } catch (Exception e) {
@@ -450,9 +439,9 @@ public class PlayerActivity extends AppCompatActivity {
             if (nextExtractor != null) nextExtractor.destroy();
             StreamExtractor ex = new StreamExtractor(this);
             nextExtractor = ex;
-            ex.extract(embed, new StreamExtractor.Callback() {
+            ex.extract(embed, new Extractor.Callback() {
                 @Override public void onStreamFound(String url) {
-                    Binge.putStream(embed, url, refererFor(ex.getPageUrl(), embed));
+                    Binge.putStream(embed, url, Web.refererFor(ex.getPageUrl(), embed));
                 }
                 @Override public void onError(String message) {}
             });
@@ -532,7 +521,7 @@ public class PlayerActivity extends AppCompatActivity {
         super.onStop();
         saveProgress();
         Sync.request();
-        HomeRow.update(this);
+        App.get().platform().updateHomeRow(this);
         // in PiP and stopped while the screen is on => user dismissed the PiP window
         // (a screen lock also stops the activity, but must not end playback)
         if (Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode()) {

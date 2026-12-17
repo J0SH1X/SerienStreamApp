@@ -11,6 +11,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.google.android.material.card.MaterialCardView;
 
 /** Android TV / Google TV helpers (D-pad focus handling). */
+@androidx.annotation.RequiresApi(21)
 public final class Tv {
     private Tv() {}
 

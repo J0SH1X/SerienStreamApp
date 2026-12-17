@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- which manifest components exist on this Android version; overridden in values-v21 and values-v26 -->
+<resources>
+    <bool name="legacy_ui">true</bool>
+    <bool name="modern_ui">false</bool>
+    <bool name="tv_home_row">false</bool>
+</resources>
